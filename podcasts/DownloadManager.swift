@@ -519,11 +519,7 @@ class DownloadManager: NSObject, FilePathProtocol {
         let mobileDataAllowed = autoDownloadStatus == .autoDownloaded ? Settings.autoDownloadMobileDataAllowed() : Settings.mobileDataAllowed()
         let useCellularSession = (mobileDataAllowed || (!NetworkUtils.shared.isConnectedToUnexpensiveConnection() && autoDownloadStatus != .autoDownloaded)) // allow cellular downloads if not on WiFi and not auto downloaded, because it means the user said yes to a confirmation prompt
 
-        #if os(watchOS)
-            let sessionToUse = await WKApplication.shared().applicationState == .background ? cellularBackgroundSession : cellularForegroundSession
-        #else
-            let sessionToUse = useCellularSession ? cellularBackgroundSession : wifiOnlyBackgroundSession
-        #endif
+        let sessionToUse = useCellularSession ? cellularBackgroundSession : wifiOnlyBackgroundSession
 
         if FeatureFlag.streamAndCachePlayingEpisode.enabled, tracking.withLock({ $0.downloadAndStreamEpisodes[episode.uuid] != nil }) {
             return
