@@ -74,13 +74,15 @@ class IAPHelper: NSObject {
     }
 
     func requestProductInfo() {
-        // Don't request if we're already requesting
-        guard !isRequestingProducts else { return }
+        #if !DEBUG
+            // Don't request if we're already requesting
+            guard !isRequestingProducts else { return }
 
-        isRequestingProducts = true
-        provider.requestProducts(ids: productIdentifiers.map { $0.rawValue }) { [weak self] result in
-            self?.productsRequestCompleted(with: result)
-        }
+            isRequestingProducts = true
+            provider.requestProducts(ids: productIdentifiers.map { $0.rawValue }) { [weak self] result in
+                self?.productsRequestCompleted(with: result)
+            }
+        #endif
     }
 
     func requestProductsInfo(for ids: [String]) async throws -> [Product] {
