@@ -1,4 +1,5 @@
 import Foundation
+import PocketCastsServer
 import PocketCastsDataModel
 import PocketCastsUtils
 import CoreMedia
@@ -8,6 +9,7 @@ enum ChapterOrigin {
     case nativeMedia
     case generated
     case showNotes
+    case llmShowNotes
     case unknown
 
     var analyticsDescription: String {
@@ -18,6 +20,8 @@ enum ChapterOrigin {
             "native_media"
         case .showNotes:
             "show_notes"
+        case .llmShowNotes:
+            "llm_show_notes"
         case .podcastIndex:
             "podcast_index"
         case .unknown:
@@ -41,6 +45,10 @@ class ChapterManager {
     var currentChapters = Chapters()
 
     var chaptersOrigin: ChapterOrigin = .unknown
+
+    var chaptersFromShowNotes: Bool {
+        chaptersOrigin == .llmShowNotes
+    }
 
     private var playableChapters: [ChapterInfo] {
         visibleChapters.filter { $0.isPlayable() }
@@ -139,6 +147,13 @@ class ChapterManager {
             lastEpisodeUuid = episode.uuid
         }
 
+        // Clear the previous episode's origin up front: the loads below are async, and
+        // until one of the branches sets a new value anything reading the origin (the
+        // fingerprint seek gate, the header warning) would answer for the old episode.
+        await MainActor.run {
+            chaptersOrigin = .unknown
+        }
+
         let (chapters, origin) = await parseLocalAndRemoteChapters(for: episode, duration: duration)
 
         await MainActor.run {
@@ -168,20 +183,73 @@ class ChapterManager {
                 return (fileChapters, .nativeMedia)
             }
 
-            let (externalChapters, externalOrigin) = parseExternalChapters(podlove: podloveChapters, podcastIndex: podcastIndexChapters, generated: generatedChapters, duration: duration)
-            if let externalChapters {
-                FileLog.shared.addMessage("ChapterManager: using external chapters")
-                return (externalChapters, externalOrigin)
+            let (explicitChapters, explicitOrigin) = parseExplicitChapters(podlove: podloveChapters, podcastIndex: podcastIndexChapters, duration: duration)
+            if let explicitChapters, !explicitChapters.isEmpty {
+                FileLog.shared.addMessage("ChapterManager: using explicit chapters")
+                return (explicitChapters, explicitOrigin)
+            }
+
+            if let llmChapters = await loadLLMChaptersLogged(for: episode, duration: duration), !llmChapters.isEmpty {
+                // The creator's own show notes text takes priority over server-generated
+                // chapters, since it's a first-party source rather than an inference.
+                FileLog.shared.addMessage("ChapterManager: using LLM-parsed chapters from show notes")
+                return (llmChapters, .llmShowNotes)
+            }
+
+            if let generatedChapters {
+                let parsedGeneratedChapters = chapterParser.parseGeneratedChapters(generatedChapters, episodeDuration: duration)
+                if !parsedGeneratedChapters.isEmpty {
+                    FileLog.shared.addMessage("ChapterManager: using server-generated chapters")
+                    return (parsedGeneratedChapters, .generated)
+                }
             }
 
             FileLog.shared.addMessage("ChapterManager: failed. Displaying no chapters.")
-            return ([], externalOrigin)
+            return ([], .unknown)
         } catch {
             let chapters = await fileChaptersAsync
             FileLog.shared.addMessage("ChapterManager: using file chapters because there was an error retrieving external sources")
-            return (chapters, nil)
+            return (chapters, chapters.isEmpty ? .unknown : .nativeMedia)
         }
     }
+
+    /// Wraps `loadLLMChapters` so every way it can come back empty (no show notes,
+    /// a thrown error, or a zero-chapter extraction) leaves a trace in the log —
+    /// otherwise falling back to server-generated chapters looks identical to a bug.
+    private func loadLLMChaptersLogged(for episode: BaseEpisode, duration: TimeInterval) async -> [ChapterInfo]? {
+        #if !os(watchOS) && !os(tvOS) && !APPCLIP
+        do {
+            let chapters = try await loadLLMChapters(for: episode, duration: duration)
+            if chapters == nil {
+                FileLog.shared.addMessage("ChapterManager: no LLM chapters (no usable show notes or empty extraction) for \(episode.uuid)")
+            }
+            return chapters
+        } catch {
+            FileLog.shared.addMessage("ChapterManager: LLM chapter extraction threw - \(error.localizedDescription)")
+            return nil
+        }
+        #else
+        // LLM extraction is only compiled into the main app.
+        return nil
+        #endif
+    }
+
+    #if !os(watchOS) && !os(tvOS) && !APPCLIP
+    private func loadLLMChapters(for episode: BaseEpisode, duration: TimeInterval) async throws -> [ChapterInfo]? {
+        let showNotes = try await showInfoCoordinator.loadShowNotes(podcastUuid: episode.parentIdentifier(), episodeUuid: episode.uuid)
+        guard !showNotes.isEmpty, showNotes != CacheServerHandler.noShowNotesMessage else {
+            return nil
+        }
+
+        let chapters = await LLMChapterService.shared.extractChapters(
+            episodeUUID: episode.uuid,
+            showNotes: showNotes,
+            episodeTitle: episode.title,
+            duration: duration
+        )
+        return chapters.isEmpty ? nil : chapters
+    }
+    #endif
 
     private func loadChapters(for episode: BaseEpisode, duration: TimeInterval) async -> [ChapterInfo] {
         if episode.downloaded(pathFinder: DownloadManager.shared) {
@@ -193,7 +261,7 @@ class ChapterManager {
         return []
     }
 
-    private func parseExternalChapters(podlove: [Episode.Metadata.EpisodeChapter]?, podcastIndex: [PodcastIndexChapter]?, generated: [GeneratedChapter]?, duration: TimeInterval) -> (chapters: [ChapterInfo]?, origin: ChapterOrigin) {
+    private func parseExplicitChapters(podlove: [Episode.Metadata.EpisodeChapter]?, podcastIndex: [PodcastIndexChapter]?, duration: TimeInterval) -> (chapters: [ChapterInfo]?, origin: ChapterOrigin) {
         if let podcastIndex {
             return (chapterParser.parsePodcastIndexChapters(podcastIndex, episodeDuration: duration), .podcastIndex)
         }
@@ -202,16 +270,13 @@ class ChapterManager {
             return (chapterParser.parsePodloveChapters(podlove, episodeDuration: duration), .showNotes)
         }
 
-        if let generated {
-            return (chapterParser.parseGeneratedChapters(generated, episodeDuration: duration), .generated)
-        }
-
         return (nil, .unknown)
     }
 
     func clearChapterInfo() {
         lastEpisodeUuid = ""
         chapters.removeAll()
+        chaptersOrigin = .unknown
         currentChapters = Chapters()
 
         NotificationCenter.postOnMainThread(notification: Constants.Notifications.podcastChaptersDidUpdate)
