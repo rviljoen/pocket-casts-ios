@@ -213,6 +213,7 @@ class SleepTimerViewController: SimpleNotificationsViewController {
 
         handleView.isHidden = modalPresentationStyle == .popover
         addCustomObserver(Constants.Notifications.playbackProgress, selector: #selector(progressUpdated))
+        addCustomObserver(Constants.Notifications.sleepTimerChanged, selector: #selector(sleepTimerChanged))
         addCustomObserver(Constants.Notifications.themeChanged, selector: #selector(updateColors))
 
         updateDisplay()
@@ -226,6 +227,10 @@ class SleepTimerViewController: SimpleNotificationsViewController {
 
     @objc private func progressUpdated() {
         updateSleepRemainingTime()
+    }
+
+    @objc private func sleepTimerChanged() {
+        updateDisplay()
     }
 
     @objc private func updateColors() {
