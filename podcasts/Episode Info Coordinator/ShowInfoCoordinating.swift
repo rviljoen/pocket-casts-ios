@@ -5,6 +5,11 @@ import PocketCastsServer
 protocol ShowInfoCoordinating {
     typealias EpisodeTranscriptData = (transcripts: [Episode.Metadata.Transcript], hasGeneratedTranscripts: Bool, isDisplayingGeneratedTranscript: Bool)
 
+    func loadShowNotes(
+        podcastUuid: String,
+        episodeUuid: String
+    ) async throws -> String
+
     func loadChapters(
         podcastUuid: String,
         episodeUuid: String
@@ -14,4 +19,10 @@ protocol ShowInfoCoordinating {
         podcastUuid: String,
         episodeUuid: String
     ) async throws -> EpisodeTranscriptData
+
+    /// The raw text of the server-generated (VTT) transcript, or nil when the episode has none.
+    func loadGeneratedTranscriptText(
+        podcastUuid: String,
+        episodeUuid: String
+    ) async throws -> String?
 }
