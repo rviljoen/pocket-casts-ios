@@ -5,6 +5,10 @@ import XCTest
 final class TranscriptManagerTests: XCTestCase {
 
     class MockShowCoordinator: ShowInfoCoordinating {
+        func loadShowNotes(podcastUuid: String, episodeUuid: String) async throws -> String {
+            ""
+        }
+
         func loadChapters(podcastUuid: String, episodeUuid: String) async throws -> ([Episode.Metadata.EpisodeChapter]?, [podcasts.PodcastIndexChapter]?, [GeneratedChapter]?) {
             return (nil, nil, nil)
         }
@@ -15,6 +19,10 @@ final class TranscriptManagerTests: XCTestCase {
             }
             let transcript = Episode.Metadata.Transcript(url: transcriptURL.absoluteString, type: "text/vtt", language: nil)
             return (transcripts: [transcript], hasGeneratedTranscripts: false, isDisplayingGeneratedTranscript: false)
+        }
+
+        func loadGeneratedTranscriptText(podcastUuid: String, episodeUuid: String) async throws -> String? {
+            nil
         }
     }
 
