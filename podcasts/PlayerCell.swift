@@ -10,6 +10,7 @@ class PlayerCell: ThemeableListCell {
             dayName.themeOverride = themeOverride
             dividerView.themeOverride = themeOverride
             starIndicator?.image = PlayerCell.starIndicatorImage(for: themeOverride ?? Theme.shared.activeTheme)
+            localTranscriptIndicator?.themeOverride = themeOverride
         }
     }
 
@@ -123,12 +124,16 @@ class PlayerCell: ThemeableListCell {
         NotificationCenter.default.addObserver(self, selector: #selector(updateCellForBulkEpisodeChange), name: Constants.Notifications.manyEpisodesChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateCellForStarredChange(_:)), name: Constants.Notifications.episodeStarredChanged, object: nil)
 
+        localTranscriptIndicator = LocalTranscriptIndicatorView.insert(after: downloadedIndicator)
         accessories = [.reorder(displayed: .always)]
         layer.shadowOffset = .zero
         layer.shadowRadius = 5
         setupDivider()
         updateSize()
     }
+
+    /// Shows when the episode has an on-device transcript, after the downloaded icon.
+    private var localTranscriptIndicator: LocalTranscriptIndicatorView?
 
     private func setupDivider() {
         addSubview(dividerView)
@@ -163,6 +168,8 @@ class PlayerCell: ThemeableListCell {
         }
         updateDownloadStatus()
         updateStarStatus()
+        localTranscriptIndicator?.themeOverride = themeOverride
+        localTranscriptIndicator?.episode = episode
 
         EpisodeDateHelper.setDate(episode: episode, on: dayName, tintColor: ThemeColor.primaryText01(for: themeOverride))
         accessibilityLabel = labelForAccessibility(episode: episode)
