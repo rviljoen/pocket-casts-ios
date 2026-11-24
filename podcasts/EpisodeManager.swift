@@ -562,8 +562,13 @@ class EpisodeManager: NSObject {
         } catch {}
 
         #if !os(watchOS) && !APPCLIP && !os(tvOS)
+<<<<<<< HEAD
         // and the fingerprint files saved next to them
         FingerprintTimingManager.removeFiles(for: episode)
+=======
+        // an on-device transcript only matches the file just deleted
+        LocalTranscripts.removeTranscript(for: episode.uuid)
+>>>>>>> e2c548491 (Delete on-device transcripts along with their episode's file)
         #endif
     }
 
