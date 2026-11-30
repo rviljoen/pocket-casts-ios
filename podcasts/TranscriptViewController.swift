@@ -1330,7 +1330,7 @@ class TranscriptViewController: PlayerItemViewController, AnalyticsSourceProvide
                   let transcript = LocalTranscripts.cachedTranscript(for: episode, chapterBreaks: chapterBreaks) else {
                 return
             }
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self, self.transcriptSource == .local, self.currentEpisodeUUID == episodeUUID else { return }
                 FileLog.shared.addMessage("TranscriptViewController [debug]: chapters changed, rebuilding the on-device transcript with \(chapterBreaks.count) headings")
                 // Search results index into the old text.
