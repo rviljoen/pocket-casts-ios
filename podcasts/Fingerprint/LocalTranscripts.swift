@@ -389,7 +389,8 @@ private actor LocalTranscriber {
         }
         Task {
             let succeeded = await Self.transcribeAndCache(episodeUUID: job.episodeUUID, audioURL: job.audioURL)
-            await self.finished(job, succeeded: succeeded)
+            // The task inherits the actor's isolation, so this call is synchronous.
+            self.finished(job, succeeded: succeeded)
         }
     }
 
