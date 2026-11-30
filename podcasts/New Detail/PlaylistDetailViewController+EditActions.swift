@@ -36,8 +36,11 @@ extension PlaylistDetailViewController {
             optionsPicker.addAction(action: archiveAction)
         }
 
-        let editAction = editAction()
-        optionsPicker.addAction(action: editAction)
+        // The Inbox is the whole tab, so it can't be renamed or deleted.
+        if !viewModel.playlist.isInbox {
+            let editAction = editAction()
+            optionsPicker.addAction(action: editAction)
+        }
 
         optionsPicker.present(from: self)
     }

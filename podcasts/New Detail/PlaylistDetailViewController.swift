@@ -138,7 +138,7 @@ class PlaylistDetailViewController: PCViewController, UIScrollViewDelegate {
         self?.reload(with: $0)
     }
 
-    init(playlist: EpisodeFilter, delegate: FilterCreatedDelegate) {
+    init(playlist: EpisodeFilter, delegate: FilterCreatedDelegate? = nil) {
         self.delegate = delegate
         super.init(nibName: nil, bundle: nil)
         self.viewModel = PlaylistDetailViewModel(playlist: playlist) { [weak self] newSet, animated, contentChanged in
@@ -251,7 +251,8 @@ class PlaylistDetailViewController: PCViewController, UIScrollViewDelegate {
         )
         customRightBtn = defaultRightBarButton
 
-        if !LiquidGlass.isEnabled {
+        // As the root of a tab (the Inbox), there's nothing to go back to.
+        if !LiquidGlass.isEnabled, !isRootOfNavigation {
             defaultBackBarButton = FakeNavBarButton.makeBarButtonItem(
                 image: UIImage(systemName: "chevron.backward"),
                 accessibilityLabel: L10n.back,
@@ -530,11 +531,15 @@ class PlaylistDetailViewController: PCViewController, UIScrollViewDelegate {
                 navigationItem.setLeftBarButton(nil, animated: true)
                 navigationItem.setHidesBackButton(false, animated: true)
             } else {
-                navigationItem.setLeftBarButton(defaultBackBarButton, animated: false)
+                navigationItem.setLeftBarButton(isRootOfNavigation ? nil : defaultBackBarButton, animated: false)
             }
             refreshRightButtons()
         }
         updateNavBarBlur()
+    }
+
+    private var isRootOfNavigation: Bool {
+        navigationController?.viewControllers.first === self
     }
 
     @objc private func backButtonTapped() {

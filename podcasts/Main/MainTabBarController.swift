@@ -33,6 +33,14 @@ class MainTabBarController: UITabBarController, NavigationProtocol {
     /// when the queue actually changes (not on every refresh notification).
     private var previousUpNextCount: Int?
 
+    private lazy var inboxTabBarItem = UITabBarItem(title: L10n.inbox, image: Self.composeInboxTabImage(count: 0), tag: pcTabs.firstIndex(of: .filter) ?? -1)
+
+    /// The last Inbox count rendered into the tab, so the image is only redrawn when it changes.
+    private var previousInboxCount: Int?
+
+    /// The pending Inbox recount, replaced by each notification in a burst so it counts once.
+    private var pendingInboxCount: DispatchWorkItem?
+
     /// Keeps the account-creation modal off the same launch that just showed initial onboarding.
     private var didPresentInitialOnboardingThisLaunch = false
 
@@ -97,8 +105,9 @@ class MainTabBarController: UITabBarController, NavigationProtocol {
         let podcastsController = PodcastListViewController()
         podcastsController.tabBarItem = UITabBarItem(title: L10n.podcastsPlural, image: UIImage(named: "podcasts_tab"), tag: pcTabs.firstIndex(of: .podcasts)!)
 
-        let filtersViewController = PlaylistsViewController()
-        filtersViewController.tabBarItem = UITabBarItem(title: L10n.playlists, image: UIImage(named: "playlists_tab"), tag: pcTabs.firstIndex(of: .filter)!)
+        // The playlists tab shows only the Inbox, for triaging new episodes into Up Next or the archive.
+        let filtersViewController = PlaylistDetailViewController(playlist: PlaylistManager.inboxPlaylist())
+        filtersViewController.tabBarItem = inboxTabBarItem
 
         let discoverViewController = DiscoverCollectionViewController()
 
@@ -140,6 +149,7 @@ class MainTabBarController: UITabBarController, NavigationProtocol {
         // `upNextEpisodeAdded` refreshes the badge via the genie animation's tail, not here.
         NotificationCenter.default.addObserver(self, selector: #selector(animateEpisodeAddedToUpNext(_:)), name: Constants.Notifications.upNextEpisodeAdded, object: nil)
         refreshUpNextTabBadge()
+        observeInboxCount()
 
         observeWhatsNewFeed()
 
@@ -1321,6 +1331,57 @@ extension MainTabBarController {
     func resetUpNextTabImage() {
         upNextTabBarItem.image = UIImage(named: "upnext_tab")
         upNextTabBarItem.selectedImage = nil
+    }
+}
+
+// MARK: - Inbox tab badge
+
+extension MainTabBarController {
+    /// Keeps the episode count on the Inbox tab current: anything that can add an episode to
+    /// the Inbox or triage one out of it.
+    func observeInboxCount() {
+        let names: [Notification.Name] = [
+            Constants.Notifications.upNextQueueChanged,
+            Constants.Notifications.upNextEpisodeAdded,
+            Constants.Notifications.upNextEpisodeRemoved,
+            Constants.Notifications.episodeArchiveStatusChanged,
+            Constants.Notifications.episodePlayStatusChanged,
+            Constants.Notifications.manyEpisodesChanged,
+            Constants.Notifications.playlistChanged,
+            Constants.Notifications.podcastAdded,
+            Constants.Notifications.podcastDeleted,
+            Constants.Notifications.opmlImportCompleted,
+            ServerNotifications.podcastsRefreshed,
+            UIApplication.willEnterForegroundNotification
+        ]
+        for name in names {
+            NotificationCenter.default.addObserver(self, selector: #selector(scheduleInboxCount), name: name, object: nil)
+        }
+        refreshInboxTabBadge()
+    }
+
+    /// These notifications come in bursts (a refresh, a bulk archive), and some are posted off the
+    /// main thread, so count once they settle.
+    @objc private func scheduleInboxCount() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            pendingInboxCount?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.refreshInboxTabBadge() }
+            pendingInboxCount = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        }
+    }
+
+    private func refreshInboxTabBadge() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let count = DataManager.shared.episodeCount(for: PlaylistManager.inboxPlaylist(), episodeUuidToAdd: nil)
+            DispatchQueue.main.async {
+                guard let self, count != self.previousInboxCount else { return }
+                self.previousInboxCount = count
+                self.inboxTabBarItem.image = Self.composeInboxTabImage(count: count)
+                self.inboxTabBarItem.selectedImage = count > 0 ? Self.composeInboxTabImage(count: count, isSelected: true) : nil
+            }
+        }
     }
 }
 

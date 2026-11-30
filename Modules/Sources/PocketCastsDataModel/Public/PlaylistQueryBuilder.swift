@@ -725,7 +725,32 @@ public class PlaylistQueryBuilder {
             haveStartedWhere: &haveStartedWhere
         )
 
+        buildNotInUpNextQuery(
+            playlist: playlist,
+            queryString: &queryString,
+            haveStartedWhere: &haveStartedWhere
+        )
+
         return .value(queryString, haveStartedWhere)
+    }
+
+    /// Up Next's rows in the playlist episode table: manual playlists' rows always have a
+    /// `playlist_uuid`, and their `playlist_id` can be the same as Up Next's.
+    private static var upNextEpisodeUuidsQuery: String {
+        "SELECT episodeUuid FROM \(DataManager.playlistEpisodeTableName) WHERE playlist_id = \(UpNextDataManager.upNextPlaylistId) AND playlist_uuid IS NULL"
+    }
+
+    /// The Inbox leaves out episodes in Up Next, so adding one there triages it.
+    private static func buildNotInUpNextQuery(
+        playlist: EpisodeFilter,
+        queryString: inout String,
+        haveStartedWhere: inout Bool
+    ) {
+        guard playlist.isInbox else { return }
+        if haveStartedWhere { queryString += "AND " }
+
+        queryString += "episode.uuid NOT IN (\(upNextEpisodeUuidsQuery)) "
+        haveStartedWhere = true
     }
 
     private static func buildPlayingStatusQuery(
@@ -1000,7 +1025,13 @@ public class PlaylistQueryBuilder {
             if haveStartedWhere { queryString += "AND " }
 
             queryString += "publishedDate > \(filterTimeFor(hours: filter.filterHours)) "
-            // haveStartedWhere = true
+            haveStartedWhere = true
+        }
+
+        if filter.isInbox {
+            if haveStartedWhere { queryString += "AND " }
+
+            queryString += "uuid NOT IN (\(upNextEpisodeUuidsQuery)) "
         }
 
         queryString += ")"

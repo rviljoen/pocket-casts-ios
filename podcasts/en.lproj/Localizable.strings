@@ -5705,6 +5705,9 @@
 /* A common string used throughout the app. Often refers to the Playlists screen. */
 "playlists" = "Playlists";
 
+/* Title of the Inbox, the tab listing new episodes that are not yet in Up Next or archived. */
+"inbox" = "Inbox";
+
 /* An accessibility label used for the playlist image */
 "accessibility_playlist_image" = "Playlist image";
 
