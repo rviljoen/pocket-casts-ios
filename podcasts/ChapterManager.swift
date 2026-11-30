@@ -83,7 +83,9 @@ enum ChapterOrigin {
     }
 }
 
-class ChapterManager {
+/// `@unchecked Sendable` because it already crosses threads: chapters load in a detached task,
+/// and the on-device transcriber's completion reloads them.
+class ChapterManager: @unchecked Sendable {
     private var chapterParser = PodcastChapterParser()
     private var showInfoCoordinator: ShowInfoCoordinating
     private var chapters = [ChapterInfo]() {
@@ -584,11 +586,14 @@ class ChapterManager {
     /// Reloads the chapters once an on-device transcript of `episode` is ready, if it's still
     /// the episode they're for.
     private func reloadWhenTranscribed(_ episode: BaseEpisode, duration: TimeInterval) -> @Sendable (Bool) -> Void {
-        { [weak self] succeeded in
+        // The episode isn't Sendable, so the closure holds its uuid and looks it up again.
+        let episodeUuid = episode.uuid
+        return { [weak self] succeeded in
             guard succeeded else { return }
             DispatchQueue.main.async {
-                guard let self, self.lastEpisodeUuid == episode.uuid else { return }
-                FileLog.shared.addMessage("ChapterManager [debug]: on-device transcript ready, reloading chapters for \(episode.uuid)")
+                guard let self, self.lastEpisodeUuid == episodeUuid,
+                      let episode = DataManager.shared.findBaseEpisode(uuid: episodeUuid) else { return }
+                FileLog.shared.addMessage("ChapterManager [debug]: on-device transcript ready, reloading chapters for \(episodeUuid)")
                 self.parseChapters(episode: episode, duration: duration)
             }
         }
