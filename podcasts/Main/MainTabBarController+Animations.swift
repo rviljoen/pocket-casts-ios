@@ -56,6 +56,64 @@ extension MainTabBarController {
         .withRenderingMode(.alwaysTemplate)
     }
 
+    /// The Inbox tab's image: the tray on its own when it's empty, otherwise the episode count
+    /// in a capsule beside a smaller tray, drawn like the Up Next tab's count (see
+    /// `composeUpNextTabImage`) so the two read as a pair. A template image, so the tab bar tints it.
+    static func composeInboxTabImage(count: Int, isSelected: Bool = false) -> UIImage? {
+        guard count > 0 else { return UIImage(systemName: "tray") }
+
+        let clamped = min(99, count)
+        let height: CGFloat = 20
+        let horizontalPadding: CGFloat = 5
+        let gap: CGFloat = 3
+        let font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
+        let textAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+
+        let tray = UIImage(systemName: "tray", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        let traySize = tray?.size ?? .zero
+
+        func capsuleWidth(for text: String) -> CGFloat {
+            max(height, ((text as NSString).size(withAttributes: textAttributes).width + horizontalPadding * 2).rounded())
+        }
+
+        // Fixed at the widest count's size so the tab image never resizes.
+        let canvasSize = CGSize(width: ceil(capsuleWidth(for: "99") + gap + traySize.width), height: 26)
+        let countText = "\(clamped)"
+        let contentWidth = capsuleWidth(for: countText) + gap + traySize.width
+        let capsule = CGRect(
+            x: ((canvasSize.width - contentWidth) / 2).rounded(),
+            y: ((canvasSize.height - height) / 2).rounded(),
+            width: capsuleWidth(for: countText),
+            height: height)
+        let capsuleFillAlpha: CGFloat = isSelected ? 0.93 : 0.08
+        let trayAlpha: CGFloat = isSelected ? 0.45 : 0.9
+
+        return UIGraphicsImageRenderer(size: canvasSize).image { context in
+            UIColor.black.withAlphaComponent(capsuleFillAlpha).setFill()
+            UIBezierPath(roundedRect: capsule, cornerRadius: height / 2).fill()
+
+            let textSize = (countText as NSString).size(withAttributes: textAttributes)
+            let textOrigin = CGPoint(x: capsule.midX - textSize.width / 2, y: capsule.midY - textSize.height / 2)
+            if isSelected {
+                // Punch the digits out of the filled capsule, as the Up Next tab does.
+                context.cgContext.saveGState()
+                context.cgContext.setBlendMode(.destinationOut)
+                (countText as NSString).draw(at: textOrigin, withAttributes: textAttributes)
+                context.cgContext.restoreGState()
+            } else {
+                (countText as NSString).draw(at: textOrigin, withAttributes: textAttributes)
+            }
+
+            let trayRect = CGRect(
+                x: capsule.maxX + gap,
+                y: (capsule.midY - traySize.height / 2).rounded(),
+                width: traySize.width,
+                height: traySize.height)
+            tray?.withTintColor(UIColor.black.withAlphaComponent(trayAlpha), renderingMode: .alwaysOriginal).draw(in: trayRect)
+        }
+        .withRenderingMode(.alwaysTemplate)
+    }
+
     private struct UpNextBadgeLayout {
         let font: UIFont
         let capsule: CGRect

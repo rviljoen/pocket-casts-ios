@@ -40,6 +40,15 @@ public class EpisodeFilter: NSObject {
 
     override public init() {}
 
+    /// The on-device Inbox: a smart playlist of new episodes to triage, shown as its own tab.
+    /// It also leaves out episodes in Up Next, which isn't a rule the sync server knows, so it
+    /// never syncs. Its fixed uuid marks it, rather than a database column.
+    public static let inboxUuid = "1DB0C5E7-0000-4000-8000-00000000B0C5"
+
+    public var isInbox: Bool {
+        uuid == Self.inboxUuid
+    }
+
     /// A new filter pre-populated with the default "match everything" rules used when creating a playlist.
     /// Callers set the name, sort position, and any distinguishing fields (e.g. `manual`, `sortType`).
     public static func makeDefault() -> EpisodeFilter {

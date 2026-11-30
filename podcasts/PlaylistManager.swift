@@ -9,6 +9,30 @@ class PlaylistManager {
         static let inProgress = "D89A925C-5CE1-41A4-A879-2751838CE5CE"
     }
 
+    // MARK: - Inbox
+
+    /// The Inbox playlist the playlists tab shows, made the first time it's needed, or restored
+    /// if it was deleted. Every unplayed episode that isn't archived or in Up Next.
+    class func inboxPlaylist() -> EpisodeFilter {
+        if let inbox = DataManager.shared.findPlaylist(uuid: EpisodeFilter.inboxUuid) {
+            if inbox.wasDeleted {
+                inbox.wasDeleted = false
+                DataManager.shared.save(playlist: inbox)
+            }
+            return inbox
+        }
+
+        let inbox = EpisodeFilter.makeDefault()
+        inbox.uuid = EpisodeFilter.inboxUuid
+        inbox.playlistName = L10n.inbox
+        inbox.filterPartiallyPlayed = false
+        inbox.filterFinished = false
+        inbox.sortType = PlaylistSort.newestToOldest.rawValue
+        inbox.syncStatus = SyncStatus.synced.rawValue
+        DataManager.shared.save(playlist: inbox)
+        return inbox
+    }
+
     // MARK: - Default Playlists
 
     class func createDefaultPlaylists() {
