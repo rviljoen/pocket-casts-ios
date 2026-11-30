@@ -188,6 +188,9 @@ class PlayerChapterCell: UITableViewCell {
 
         // Time left skips deselected chapters, so views showing it need to refresh even while paused.
         NotificationCenter.default.post(name: Constants.Notifications.chapterSelectionChanged, object: nil)
+
+        // Deselecting the chapter that's playing skips it now, rather than when edit mode ends.
+        PlaybackManager.shared.playableChaptersUpdated()
     }
 
     @objc func progressUpdated(animated: Bool = true) {

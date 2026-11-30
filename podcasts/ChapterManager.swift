@@ -700,5 +700,14 @@ class ChapterManager {
         updateCurrentChapter(time: PlaybackManager.shared.currentTime)
 
         NotificationCenter.default.post(name: Constants.Notifications.podcastChaptersDidUpdate, object: nil)
+
+        // Playback only skips a deselected chapter when it moves into one, and the line above
+        // already made the chapter at the current time the current one. Chapters often load
+        // after playback started (AI chapters, or a reload once the on-device transcript is
+        // ready), so check it here, or a deselected ad that's already playing plays through.
+        DispatchQueue.main.async {
+            guard PlaybackManager.shared.currentEpisode?.uuid == episode.uuid else { return }
+            PlaybackManager.shared.playableChaptersUpdated()
+        }
     }
 }
