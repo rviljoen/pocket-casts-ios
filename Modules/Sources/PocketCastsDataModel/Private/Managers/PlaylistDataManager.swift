@@ -97,7 +97,8 @@ class PlaylistDataManager {
     }
 
     func allUnsyncedPlaylists(dbQueue: GRDBQueue) -> [EpisodeFilter] {
-        allPlaylists(query: "SELECT * from \(DataManager.playlistsTableName) WHERE syncStatus = ? ORDER BY sortPosition ASC", values: [SyncStatus.notSynced.rawValue], dbQueue: dbQueue)
+        // The Inbox is on-device only: other devices don't know its Up Next rule.
+        allPlaylists(query: "SELECT * from \(DataManager.playlistsTableName) WHERE syncStatus = ? AND uuid != ? ORDER BY sortPosition ASC", values: [SyncStatus.notSynced.rawValue, EpisodeFilter.inboxUuid], dbQueue: dbQueue)
     }
 
     func playlistContainsEpisode(episodeUuid: String, includeDeleted: Bool, dbQueue: GRDBQueue) -> Bool {
