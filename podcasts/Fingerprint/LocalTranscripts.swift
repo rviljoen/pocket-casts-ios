@@ -66,6 +66,16 @@ enum LocalTranscripts {
         return abs(difference) > durationMismatchThreshold
     }
 
+    /// Roughly how much ad time was inserted into the listener's file: how much longer it is
+    /// than `serverTranscript` covers. Nil when the file isn't longer.
+    static func insertedAdDuration(serverTranscript: TranscriptModel, audioDuration: TimeInterval) -> TimeInterval? {
+        guard audioDuration > 0, let transcriptEnd = serverTranscript.cues.map(\.endTime).max() else {
+            return nil
+        }
+        let difference = audioDuration - transcriptEnd
+        return difference > durationMismatchThreshold ? difference : nil
+    }
+
     /// The complete local file for `episode`, or nil while it's only streaming. Transcribing
     /// needs the whole file.
     static func localAudioURL(for episode: BaseEpisode) -> URL? {

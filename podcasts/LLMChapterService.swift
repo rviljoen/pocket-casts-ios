@@ -118,7 +118,7 @@ actor LLMChapterService {
     // MARK: - Transcript alignment
 
     /// Bump when `alignmentPrompt`, `alignmentSchema` or the transcript formatting changes.
-    private static let alignmentPromptVersion = 9
+    private static let alignmentPromptVersion = 10
 
     /// Show notes need at least this many topics before they're worth aligning.
     static let minimumTopicCount = 3
@@ -130,6 +130,10 @@ actor LLMChapterService {
 
     /// Ads shorter than this are treated as noise and dropped.
     private static let minimumAdDuration: TimeInterval = 10
+
+    /// When the file has inserted ads and the ads found while aligning cover less than this
+    /// share of their length, the transcript is searched again with the ads-only request.
+    private static let insertedAdCoverage = 0.75
 
     /// A topic chapter shorter than this before the next chapter is folded into the one before
     /// it: it's a passing mention, or several show notes items covering one story.
@@ -185,7 +189,10 @@ actor LLMChapterService {
     - "end_time": the timestamp of the first transcript line after the ad, where the episode's content resumes, or null if the ad runs to the end of the episode.
     - "end_quote": the last 5 to 8 words of the ad, copied exactly from the transcript, ending where the episode's content resumes, or null if the ad runs to the end of the episode.
     - "sponsor": the brand, product, or show being advertised, as a short name (for example "Squarespace"), or null if it isn't clear.
-    - Back-to-back ads for different sponsors are separate entries.
+    - Back-to-back ads for different sponsors are separate entries. An ad break often holds two or more spots in a row.
+    - The same sponsor can advertise more than once, for example before the episode and again in a break later on. List every one, even when it repeats a sponsor you've already listed.
+    - Check what's said during every stretch marked as a music bed under speech: it often holds an ad.
+    - The request may say how many seconds of ads were inserted into this recording. Then its ads add up to at least that long, so keep looking until you've found them.
     - Don't count the hosts' own calls to action (rate the show, join our Patreon, follow us) as ads.
     - Return an empty ads array if there are none.
     """
@@ -268,7 +275,7 @@ actor LLMChapterService {
     // MARK: - Transcript chapters
 
     /// Bump when `generationPrompt`, `generationSchema` or the transcript formatting changes.
-    private static let generationPromptVersion = 1
+    private static let generationPromptVersion = 2
 
     /// Episodes shorter than this don't get chapters made from their transcript.
     static let minimumGenerationDuration: TimeInterval = 10 * 60
@@ -331,7 +338,7 @@ actor LLMChapterService {
     // MARK: - Ads
 
     /// Bump when `adsPrompt`, `adsOnlySchema` or the transcript formatting changes.
-    private static let adsPromptVersion = 1
+    private static let adsPromptVersion = 2
 
     private static let adsPrompt = """
     You find the ad breaks in a podcast episode. You are given a transcript of the episode in which every line starts with a [H:MM:SS] timestamp. The episode's chapters are already known, so return only its ads, as described below.
@@ -377,11 +384,14 @@ actor LLMChapterService {
         }
 
         let content: [Block]
+        /// The model that answered, which differs from the one asked for after a server-side fallback.
+        let model: String?
         let stopReason: String?
         let usage: Usage?
 
         enum CodingKeys: String, CodingKey {
             case content
+            case model
             case stopReason = "stop_reason"
             case usage
         }
@@ -455,7 +465,11 @@ actor LLMChapterService {
     ///   - topicsInOrder: Whether the topics follow the episode's order, so a topic placed
     ///     out of order is a mistake.
     ///   - transcriptSource: Where `transcript` came from, for debug logging.
-    func alignTopics(episodeUUID: String, topics: [String], topicHints: [TimeInterval]? = nil, topicsInOrder: Bool = true, transcript: TranscriptModel, transcriptSource: String, episodeTitle: String?, duration: TimeInterval) async -> [ChapterInfo] {
+    ///   - insertedAdDuration: How much longer the file is than the version without
+    ///     dynamically inserted ads, when `transcript` is of the file and that's known. The
+    ///     model is told to expect that much ad time, and when it finds much less, the
+    ///     transcript is searched again with the ads-only request.
+    func alignTopics(episodeUUID: String, topics: [String], topicHints: [TimeInterval]? = nil, topicsInOrder: Bool = true, transcript: TranscriptModel, transcriptSource: String, insertedAdDuration: TimeInterval? = nil, episodeTitle: String?, duration: TimeInterval) async -> [ChapterInfo] {
         let topics = zip(topics.indices, topics).map { index, topic in
             guard let hint = topicHints?[safe: index] else { return topic }
             return "\(topic) (show notes time \(Self.timestamp(hint)))"
@@ -478,14 +492,15 @@ actor LLMChapterService {
             kind: .transcriptAligned,
             model: Settings.llmChapterModel,
             version: Self.alignmentPromptVersion,
-            inputs: topics + [transcriptText, topicsInOrder ? "ordered" : "unordered"]
+            inputs: topics + [transcriptText, topicsInOrder ? "ordered" : "unordered"] + (Self.insertedAdsNote(insertedAdDuration).map { [$0] } ?? [])
         )
 
         Self.debugLog("""
             aligning \(episodeUUID) "\(episodeTitle ?? "")" with \(key.model): \(topics.count) topics, \
             \(transcriptSource) transcript, \(transcript.cues.count) cues condensed to \(lines.count) lines with \(transcript.music.count) music markers (\(transcriptText.count) characters), \
             transcript spans \(Self.timestamp(lines.first?.startTime ?? 0))-\(Self.timestamp(transcript.cues.last?.endTime ?? 0)), \
-            episode duration \(duration > 0 ? Self.timestamp(duration) : "unknown")
+            episode duration \(duration > 0 ? Self.timestamp(duration) : "unknown"), \
+            inserted ads \(insertedAdDuration.map { "about \(Int($0))s" } ?? "unknown")
             """)
         Self.debugLog("topics sent", body: topics.enumerated().map { "\($0.offset). \($0.element)" }.joined(separator: "\n"))
         Self.debugLog("transcript sent", body: transcriptText)
@@ -493,7 +508,7 @@ actor LLMChapterService {
         // Only the model's response is cached; turning it into chapters happens on every load,
         // so changes to that processing apply to cached episodes without a new request.
         let entry = await cachedRequest(key) { apiKey in
-            let (_, rawResponse) = try await self.requestAlignment(apiKey: apiKey, model: key.model, topics: topics, topicsInOrder: topicsInOrder, transcriptText: transcriptText, episodeTitle: episodeTitle)
+            let (_, rawResponse) = try await self.requestAlignment(apiKey: apiKey, model: key.model, topics: topics, topicsInOrder: topicsInOrder, transcriptText: transcriptText, insertedAdDuration: insertedAdDuration, episodeTitle: episodeTitle)
             return LLMChapterCache.Entry(key: key, chapters: [], rawResponse: rawResponse)
         }
 
@@ -504,7 +519,19 @@ actor LLMChapterService {
             return []
         }
 
-        return place(output.chapters, ads: output.ads, topicCount: topics.count, inOrder: topicsInOrder, lines: lines, transcript: transcript, duration: duration, summary: "aligned", from: "\(topics.count) topics")
+        var ads = output.ads
+        if let insertedAdDuration {
+            let found = Self.adDuration(ads, episodeEnd: duration > 0 ? duration : lines.last?.startTime ?? 0)
+            if found < insertedAdDuration * Self.insertedAdCoverage {
+                FileLog.shared.addMessage("LLMChapterService: alignment found \(Int(found))s of ads in \(episodeUUID) but about \(Int(insertedAdDuration))s were inserted, searching for ads again")
+                if let extra = await findAds(episodeUUID: episodeUUID, transcriptText: transcriptText, insertedAdDuration: insertedAdDuration, episodeTitle: episodeTitle) {
+                    // Ads both requests found overlap, and are merged when they're placed.
+                    ads += extra
+                }
+            }
+        }
+
+        return place(output.chapters, ads: ads, topicCount: topics.count, inOrder: topicsInOrder, lines: lines, transcript: transcript, duration: duration, summary: "aligned", from: "\(topics.count) topics")
     }
 
     /// Chapters made from `transcript` alone, for an episode whose show notes don't list its
@@ -571,36 +598,20 @@ actor LLMChapterService {
             return chapters
         }
 
-        let key = LLMChapterCache.Key(
-            episodeUUID: episodeUUID,
-            kind: .transcriptAds,
-            model: Settings.llmChapterModel,
-            version: Self.adsPromptVersion,
-            inputs: [transcriptText]
-        )
-
         Self.debugLog("""
-            finding ads in \(episodeUUID) "\(episodeTitle ?? "")" with \(key.model) for \(chapters.count) show notes chapters, \
+            finding ads in \(episodeUUID) "\(episodeTitle ?? "")" with \(Settings.llmChapterModel) for \(chapters.count) show notes chapters, \
             \(transcriptSource) transcript: \(lines.count) lines with \(transcript.music.count) music markers (\(transcriptText.count) characters)
             """)
         Self.debugLog("transcript sent", body: transcriptText)
 
-        let entry = await cachedRequest(key) { apiKey in
-            let (_, rawResponse) = try await self.requestAds(apiKey: apiKey, model: key.model, transcriptText: transcriptText, episodeTitle: episodeTitle)
-            return LLMChapterCache.Entry(key: key, chapters: [], rawResponse: rawResponse)
-        }
-
-        guard let rawResponse = entry?.rawResponse else { return chapters }
-        Self.debugLog("model response", body: rawResponse)
-        guard let output = try? JSONDecoder().decode(AdsOutput.self, from: Data(rawResponse.utf8)) else {
-            FileLog.shared.addMessage("LLMChapterService: cached ads response for \(episodeUUID) doesn't decode")
+        guard let modelAds = await findAds(episodeUUID: episodeUUID, transcriptText: transcriptText, episodeTitle: episodeTitle) else {
             return chapters
         }
 
         let lineStarts = lines.filter { !$0.isMarker }.map(\.startTime)
-        let ads = Self.placeAds(output.ads, lineStarts: lineStarts, quotes: QuoteLocator(transcript: transcript))
+        let ads = Self.placeAds(modelAds, lineStarts: lineStarts, quotes: QuoteLocator(transcript: transcript))
         guard !ads.isEmpty else {
-            FileLog.shared.addMessage("LLMChapterService: no ads found in \(episodeUUID) (model returned \(output.ads.count))")
+            FileLog.shared.addMessage("LLMChapterService: no ads found in \(episodeUUID) (model returned \(modelAds.count))")
             return chapters
         }
 
@@ -608,9 +619,50 @@ actor LLMChapterService {
         // The show notes chose these chapters, so only the slivers left between back-to-back
         // ads are removed, not short chapters of their own.
         let withAds = Self.removeShortChapters(Self.insertAds(ads, into: existing), minimumTopicDuration: 0)
-        FileLog.shared.addMessage("LLMChapterService: added \(ads.count) ad chapters from \(output.ads.count) ads to \(chapters.count) show notes chapters")
+        FileLog.shared.addMessage("LLMChapterService: added \(ads.count) ad chapters from \(modelAds.count) ads to \(chapters.count) show notes chapters")
         Self.debugLog("final chapters", body: withAds.map { "\(Self.timestamp($0.startTime))  \($0.title)" }.joined(separator: "\n"))
         return convert(withAds, episodeDuration: duration)
+    }
+
+    /// The ads the ads-only request finds in `transcriptText`, or nil when it fails.
+    private func findAds(episodeUUID: String, transcriptText: String, insertedAdDuration: TimeInterval? = nil, episodeTitle: String?) async -> [AlignmentOutput.Ad]? {
+        let note = Self.insertedAdsNote(insertedAdDuration)
+        let key = LLMChapterCache.Key(
+            episodeUUID: episodeUUID,
+            kind: .transcriptAds,
+            model: Settings.llmChapterModel,
+            version: Self.adsPromptVersion,
+            inputs: [transcriptText] + (note.map { [$0] } ?? [])
+        )
+
+        let entry = await cachedRequest(key) { apiKey in
+            let (_, rawResponse) = try await self.requestAds(apiKey: apiKey, model: key.model, transcriptText: transcriptText, insertedAdDuration: insertedAdDuration, episodeTitle: episodeTitle)
+            return LLMChapterCache.Entry(key: key, chapters: [], rawResponse: rawResponse)
+        }
+
+        guard let rawResponse = entry?.rawResponse else { return nil }
+        Self.debugLog("ads model response", body: rawResponse)
+        guard let output = try? JSONDecoder().decode(AdsOutput.self, from: Data(rawResponse.utf8)) else {
+            FileLog.shared.addMessage("LLMChapterService: cached ads response for \(episodeUUID) doesn't decode")
+            return nil
+        }
+        return output.ads
+    }
+
+    /// Tells the model how much ad time was inserted into the file, when that's known.
+    private static func insertedAdsNote(_ insertedAdDuration: TimeInterval?) -> String? {
+        guard let insertedAdDuration, insertedAdDuration > 0 else { return nil }
+        return "Inserted ads: about \(Int(insertedAdDuration.rounded())) seconds of ads were inserted into this recording, on top of any ads read in the original episode."
+    }
+
+    /// Roughly how long the model's ads last, before they're placed. An ad without an end
+    /// runs to `episodeEnd`.
+    private static func adDuration(_ ads: [AlignmentOutput.Ad], episodeEnd: TimeInterval) -> TimeInterval {
+        ads.reduce(0) { total, ad in
+            guard let start = seconds(fromTimestamp: ad.startTime) else { return total }
+            let end = ad.endTime.flatMap(seconds(fromTimestamp:)) ?? episodeEnd
+            return total + max(end - start, 0)
+        }
     }
 
     /// Places the model's chapters and ads on the transcript's text and turns them into
@@ -710,13 +762,16 @@ actor LLMChapterService {
         ).output
     }
 
-    private func requestAlignment(apiKey: String, model: String, topics: [String], topicsInOrder: Bool, transcriptText: String, episodeTitle: String?) async throws -> (output: AlignmentOutput, rawText: String) {
+    private func requestAlignment(apiKey: String, model: String, topics: [String], topicsInOrder: Bool, transcriptText: String, insertedAdDuration: TimeInterval?, episodeTitle: String?) async throws -> (output: AlignmentOutput, rawText: String) {
         var userParts: [String] = []
         if let episodeTitle {
             userParts.append("Episode: \(episodeTitle)")
         }
         let topicsHeading = topicsInOrder ? "Topics:" : "Topics (from a summary of the episode, so they may come up in any order):"
         userParts.append(topicsHeading + "\n" + topics.enumerated().map { "\($0.offset). \($0.element)" }.joined(separator: "\n"))
+        if let note = Self.insertedAdsNote(insertedAdDuration) {
+            userParts.append(note)
+        }
         userParts.append("Transcript:\n\(transcriptText)")
 
         // Reading a whole transcript is a much larger request than the show notes, so it
@@ -750,10 +805,13 @@ actor LLMChapterService {
         )
     }
 
-    private func requestAds(apiKey: String, model: String, transcriptText: String, episodeTitle: String?) async throws -> (output: AdsOutput, rawText: String) {
+    private func requestAds(apiKey: String, model: String, transcriptText: String, insertedAdDuration: TimeInterval?, episodeTitle: String?) async throws -> (output: AdsOutput, rawText: String) {
         var userParts: [String] = []
         if let episodeTitle {
             userParts.append("Episode: \(episodeTitle)")
+        }
+        if let note = Self.insertedAdsNote(insertedAdDuration) {
+            userParts.append(note)
         }
         userParts.append("Transcript:\n\(transcriptText)")
 
@@ -795,8 +853,13 @@ actor LLMChapterService {
         try Self.checkStatus(response, data: data)
 
         let message = try JSONDecoder().decode(MessagesResponse.self, from: data)
+        let respondingModel = message.model ?? "unknown model"
+        // The response names a dated snapshot of the model asked for, which isn't a fallback.
+        if let actual = message.model, !actual.hasPrefix(model) {
+            FileLog.shared.addMessage("LLMChapterService: \(model) fell back to \(actual)")
+        }
         Self.debugLog("""
-            \(model) responded in \(String(format: "%.1f", Date().timeIntervalSince(requestStart)))s, \
+            \(respondingModel) (asked for \(model)) responded in \(String(format: "%.1f", Date().timeIntervalSince(requestStart)))s, \
             stop_reason: \(message.stopReason ?? "none"), \
             tokens in/out: \(message.usage?.inputTokens.map(String.init) ?? "?")/\(message.usage?.outputTokens.map(String.init) ?? "?"), \
             blocks: \(message.content.map(\.type).joined(separator: ","))
