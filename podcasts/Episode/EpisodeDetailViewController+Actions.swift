@@ -19,6 +19,7 @@ extension EpisodeDetailViewController {
                     PlaybackManager.shared.addToUpNext(episode: self.episode, ignoringQueueLimit: true, toTop: true, userInitiated: true)
                     self.confirmUpNextChange(L10n.episodeDetailAddedToUpNext)
                 }
+                self.dismissAfterTriageIfNeeded()
             }
             addPicker.addAction(action: playNextAction)
 
@@ -32,6 +33,7 @@ extension EpisodeDetailViewController {
                     PlaybackManager.shared.addToUpNext(episode: self.episode, ignoringQueueLimit: true, toTop: false, userInitiated: true)
                     self.confirmUpNextChange(L10n.episodeDetailAddedToUpNext)
                 }
+                self.dismissAfterTriageIfNeeded()
             }
             addPicker.addAction(action: playLastAction)
         }
@@ -71,6 +73,7 @@ extension EpisodeDetailViewController {
             EpisodeManager.markAsUnplayed(episode: episode, fireNotification: true)
         } else {
             EpisodeManager.markAsPlayed(episode: episode, fireNotification: true)
+            dismissAfterTriageIfNeeded()
         }
     }
 
@@ -79,7 +82,26 @@ extension EpisodeDetailViewController {
             EpisodeManager.unarchiveEpisode(episode: episode, fireNotification: true)
         } else {
             EpisodeManager.archiveEpisode(episode: episode, fireNotification: true)
-            dismiss(animated: true, completion: nil)
+            dismiss(animated: true, completion: didTriageAndDismiss)
+        }
+    }
+
+    /// When triaging, dismisses the card so the next episode can open. Waits for a sheet still
+    /// closing over the card (the Up Next options), since UIKit ignores a dismiss mid-transition.
+    private func dismissAfterTriageIfNeeded() {
+        guard let didTriageAndDismiss else { return }
+
+        let dismissCard: () -> Void = { [weak self] in
+            // Asked of the presenter, so it closes the card even if a sheet is still on top of it.
+            self?.presentingViewController?.dismiss(animated: true, completion: didTriageAndDismiss)
+        }
+
+        if let coordinator = presentedViewController?.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in
+                DispatchQueue.main.async(execute: dismissCard)
+            }
+        } else {
+            dismissCard()
         }
     }
 
