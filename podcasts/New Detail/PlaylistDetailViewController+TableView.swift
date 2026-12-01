@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import PocketCastsDataModel
 import PocketCastsUtils
 
 extension PlaylistDetailViewController: UITableViewDataSource {
@@ -244,9 +245,37 @@ extension PlaylistDetailViewController: UITableViewDelegate {
                 return
             }
 
-            let episodeController = EpisodeDetailViewController(episode: selectedEpisode, podcast: parentPodcast, source: .filters, playlist: .filter(uuid: viewModel.playlist.uuid))
-            episodeController.modalPresentationStyle = .formSheet
-            present(episodeController, animated: true, completion: nil)
+            presentEpisodeDetail(selectedEpisode, podcast: parentPodcast, at: indexPath.row)
+        }
+    }
+
+    private func presentEpisodeDetail(_ episode: Episode, podcast: Podcast, at row: Int) {
+        let episodeController = EpisodeDetailViewController(episode: episode, podcast: podcast, source: .filters, playlist: .filter(uuid: viewModel.playlist.uuid))
+        episodeController.modalPresentationStyle = .formSheet
+
+        // Triaging the Inbox: archiving, queueing or marking an episode as played from its card opens the next one.
+        if viewModel.playlist.isInbox {
+            // Taken now, because triaging refreshes the list and the episode's place in it is lost.
+            let followingUuids = viewModel.episodes.dropFirst(row + 1).map(\.episode.uuid)
+            episodeController.didTriageAndDismiss = { [weak self] in
+                self?.presentNextInboxEpisode(from: followingUuids)
+            }
+        }
+
+        present(episodeController, animated: true, completion: nil)
+    }
+
+    private func presentNextInboxEpisode(from followingUuids: [String]) {
+        guard presentedViewController == nil, !isMultiSelectEnabled else { return }
+
+        // The first that's still in the Inbox, skipping any the user archived or queued meanwhile.
+        for uuid in followingUuids {
+            guard let row = viewModel.episodes.firstIndex(where: { $0.episode.uuid == uuid }) else { continue }
+            let episode = viewModel.episodes[row].episode
+            guard !episode.archived, !episode.wasDeleted, let podcast = episode.parentPodcast() else { continue }
+
+            presentEpisodeDetail(episode, podcast: podcast, at: row)
+            return
         }
     }
 

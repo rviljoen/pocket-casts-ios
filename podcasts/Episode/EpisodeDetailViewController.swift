@@ -179,6 +179,10 @@ class EpisodeDetailViewController: FakeNavViewController, @MainActor UIDocumentI
 
     let fromPlaylist: AutoplayHelper.Playlist?
 
+    /// Set when triaging (the Inbox): archiving, adding to Up Next or marking as played then
+    /// dismisses the card, and this is called once it has finished dismissing.
+    var didTriageAndDismiss: (() -> Void)?
+
     private var currentTab: Tab = .details
 
     // MARK: - Init
