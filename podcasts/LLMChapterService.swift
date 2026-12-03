@@ -131,10 +131,6 @@ actor LLMChapterService {
     /// Ads shorter than this are treated as noise and dropped.
     private static let minimumAdDuration: TimeInterval = 10
 
-    /// When the file has inserted ads and the ads found while aligning cover less than this
-    /// share of their length, the transcript is searched again with the ads-only request.
-    private static let insertedAdCoverage = 0.75
-
     /// A topic chapter shorter than this before the next chapter is folded into the one before
     /// it: it's a passing mention, or several show notes items covering one story.
     private static let minimumTopicDuration: TimeInterval = 45
@@ -465,10 +461,13 @@ actor LLMChapterService {
     ///   - topicsInOrder: Whether the topics follow the episode's order, so a topic placed
     ///     out of order is a mistake.
     ///   - transcriptSource: Where `transcript` came from, for debug logging.
-    ///   - insertedAdDuration: How much longer the file is than the version without
-    ///     dynamically inserted ads, when `transcript` is of the file and that's known. The
-    ///     model is told to expect that much ad time, and when it finds much less, the
-    ///     transcript is searched again with the ads-only request.
+    ///   - insertedAdDuration: How much longer the file is than the server's copy, when
+    ///     `transcript` is of the file and that's known. The model is told to expect at least
+    ///     that much ad time. It's only a lower bound: when the server's copy has inserted ads
+    ///     of its own, the difference is just the extra.
+    ///
+    /// The transcript is also searched with the ads-only request, whatever the alignment finds:
+    /// a single request misses whole ad breaks.
     func alignTopics(episodeUUID: String, topics: [String], topicHints: [TimeInterval]? = nil, topicsInOrder: Bool = true, transcript: TranscriptModel, transcriptSource: String, insertedAdDuration: TimeInterval? = nil, episodeTitle: String?, duration: TimeInterval) async -> [ChapterInfo] {
         let topics = zip(topics.indices, topics).map { index, topic in
             guard let hint = topicHints?[safe: index] else { return topic }
@@ -519,17 +518,7 @@ actor LLMChapterService {
             return []
         }
 
-        var ads = output.ads
-        if let insertedAdDuration {
-            let found = Self.adDuration(ads, episodeEnd: duration > 0 ? duration : lines.last?.startTime ?? 0)
-            if found < insertedAdDuration * Self.insertedAdCoverage {
-                FileLog.shared.addMessage("LLMChapterService: alignment found \(Int(found))s of ads in \(episodeUUID) but about \(Int(insertedAdDuration))s were inserted, searching for ads again")
-                if let extra = await findAds(episodeUUID: episodeUUID, transcriptText: transcriptText, insertedAdDuration: insertedAdDuration, episodeTitle: episodeTitle) {
-                    // Ads both requests found overlap, and are merged when they're placed.
-                    ads += extra
-                }
-            }
-        }
+        let ads = output.ads + (await separatelyFoundAds(episodeUUID: episodeUUID, transcriptText: transcriptText, transcriptSource: transcriptSource, insertedAdDuration: insertedAdDuration, episodeTitle: episodeTitle))
 
         return place(output.chapters, ads: ads, topicCount: topics.count, inOrder: topicsInOrder, lines: lines, transcript: transcript, duration: duration, summary: "aligned", from: "\(topics.count) topics")
     }
@@ -538,6 +527,7 @@ actor LLMChapterService {
     /// topics: the model splits it at the main changes of topic and finds its ads. Returns
     /// nothing when it fails or too few chapters can be placed. `transcript` should be on the
     /// playback timeline (an on-device transcript, or a podcast's own that matches the file).
+    /// Ads are also searched for with the ads-only request, as in `alignTopics`.
     func generateChapters(episodeUUID: String, transcript: TranscriptModel, transcriptSource: String, episodeTitle: String?, duration: TimeInterval) async -> [ChapterInfo] {
         let lines = Self.condense(transcript)
         guard !lines.isEmpty else {
@@ -582,7 +572,8 @@ actor LLMChapterService {
         let chapters = output.chapters.enumerated().map { index, chapter in
             AlignmentOutput.Chapter(topicIndex: index, startTime: chapter.startTime, startQuote: chapter.startQuote, title: chapter.title)
         }
-        return place(chapters, ads: output.ads, topicCount: chapters.count, inOrder: true, lines: lines, transcript: transcript, duration: duration, summary: "made", from: "the transcript")
+        let ads = output.ads + (await separatelyFoundAds(episodeUUID: episodeUUID, transcriptText: transcriptText, transcriptSource: transcriptSource, episodeTitle: episodeTitle))
+        return place(chapters, ads: ads, topicCount: chapters.count, inOrder: true, lines: lines, transcript: transcript, duration: duration, summary: "made", from: "the transcript")
     }
 
     /// `chapters` with ad chapters added, found in `transcript`, for chapters that are already
@@ -624,6 +615,14 @@ actor LLMChapterService {
         return convert(withAds, episodeDuration: duration)
     }
 
+    /// The ads-only request's ads, to add to the ones a chapters request found in the same
+    /// transcript: a single request misses whole ad breaks, so they're searched for twice.
+    /// Ads both requests found overlap, and are merged when they're placed.
+    private func separatelyFoundAds(episodeUUID: String, transcriptText: String, transcriptSource: String, insertedAdDuration: TimeInterval? = nil, episodeTitle: String?) async -> [AlignmentOutput.Ad] {
+        Self.debugLog("searching the \(transcriptSource) transcript of \(episodeUUID) for ads with the ads-only request too")
+        return await findAds(episodeUUID: episodeUUID, transcriptText: transcriptText, insertedAdDuration: insertedAdDuration, episodeTitle: episodeTitle) ?? []
+    }
+
     /// The ads the ads-only request finds in `transcriptText`, or nil when it fails.
     private func findAds(episodeUUID: String, transcriptText: String, insertedAdDuration: TimeInterval? = nil, episodeTitle: String?) async -> [AlignmentOutput.Ad]? {
         let note = Self.insertedAdsNote(insertedAdDuration)
@@ -649,20 +648,11 @@ actor LLMChapterService {
         return output.ads
     }
 
-    /// Tells the model how much ad time was inserted into the file, when that's known.
+    /// Tells the model how much ad time was inserted into the file, when that's known. The
+    /// figure is a lower bound (see `alignTopics`), which the prompts treat it as.
     private static func insertedAdsNote(_ insertedAdDuration: TimeInterval?) -> String? {
         guard let insertedAdDuration, insertedAdDuration > 0 else { return nil }
         return "Inserted ads: about \(Int(insertedAdDuration.rounded())) seconds of ads were inserted into this recording, on top of any ads read in the original episode."
-    }
-
-    /// Roughly how long the model's ads last, before they're placed. An ad without an end
-    /// runs to `episodeEnd`.
-    private static func adDuration(_ ads: [AlignmentOutput.Ad], episodeEnd: TimeInterval) -> TimeInterval {
-        ads.reduce(0) { total, ad in
-            guard let start = seconds(fromTimestamp: ad.startTime) else { return total }
-            let end = ad.endTime.flatMap(seconds(fromTimestamp:)) ?? episodeEnd
-            return total + max(end - start, 0)
-        }
     }
 
     /// Places the model's chapters and ads on the transcript's text and turns them into
