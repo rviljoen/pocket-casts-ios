@@ -531,10 +531,12 @@ class ChapterManager: @unchecked Sendable {
 
     /// The transcript to place show notes topics on, and the origin of chapters placed on it.
     /// The reference transcript is cued against audio whose inserted ads can differ from the
-    /// listener's file. When the file is a different length, they do, and the reference's
-    /// times drift from it. Then an on-device transcript of the file is used instead, once one
-    /// exists, and until then a transcription starts in the background that reloads the
-    /// chapters when it finishes. Meanwhile:
+    /// listener's file. For a generated transcript, a fingerprint placement check of the
+    /// file against the reference audio shows whether they do; otherwise, or when that
+    /// can't tell, a file of a different length is taken to have different ads. When they
+    /// differ, the reference's times drift from the file. Then an on-device transcript of the
+    /// file is used instead, once one exists, and until then a transcription starts in the
+    /// background that reloads the chapters when it finishes. Meanwhile:
     /// - A generated transcript is used as it is: seeking maps its times onto the file by
     ///   fingerprinting.
     /// - A podcast's transcript can't be mapped, so this returns nil and there are no AI
@@ -546,8 +548,13 @@ class ChapterManager: @unchecked Sendable {
         let audioDuration = duration > 0 ? duration : episode.duration
         let referenceName = reference.kind == .podcast ? "podcast's transcript" : "generated transcript"
 
+        // The generated transcript was made from the reference audio, so the fingerprint
+        // shows whether it lines up with the file, which durations can't when ads in
+        // different places balance out. Without a verdict, durations decide.
+        var placement: FingerprintTimingManager.PlacementCheck?
         if reference.kind == .generated {
             await logTimelineComparison(reference.transcript, episode: episode, duration: duration)
+            placement = await FingerprintTimingManager.shared.placementCheck(for: episode)
         }
 
         if reference.kind == .podcast,
@@ -556,12 +563,14 @@ class ChapterManager: @unchecked Sendable {
             return (reference.transcript, .llmPodcastTranscriptAligned, nil)
         }
 
-        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: audioDuration, completion: reloadWhenTranscribed(episode, duration: audioDuration))
+        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: audioDuration, outOfSync: placement?.isMisplaced, completion: reloadWhenTranscribed(episode, duration: audioDuration))
 
         switch source {
         case .local(let localTranscript):
             FileLog.shared.addMessage("ChapterManager [debug]: \(referenceName) doesn't match the audio, using the on-device transcript for \(episode.uuid)")
-            let insertedAdDuration = LocalTranscripts.insertedAdDuration(serverTranscript: reference.transcript, audioDuration: audioDuration)
+            let insertedAdDuration = placement?.isMisplaced == true
+                ? placement?.insertedAdDuration
+                : LocalTranscripts.insertedAdDuration(serverTranscript: reference.transcript, audioDuration: audioDuration)
             return (localTranscript, .llmLocalTranscriptAligned, insertedAdDuration)
         case .server, .transcribing:
             if case .transcribing = source {
