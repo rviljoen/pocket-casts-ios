@@ -8,18 +8,26 @@ import UIKit
 
 /// On-device transcripts of the episode file the listener actually has.
 ///
-/// The server-generated transcript is made from a reference copy of the audio, which doesn't
-/// contain dynamically inserted ads. When the listener's file has them, every time after the
-/// first inserted ad is off, and the ads themselves are invisible. A transcript of the
-/// listener's own file fixes both: its times are on the playback timeline, and its text
-/// includes the inserted ads.
+/// The server-generated transcript is made from the server's copy of the audio, and a podcast's
+/// own transcript usually from the publisher's audio before dynamically inserted ads. The
+/// listener's file can have different inserted ads from either:
+/// - The same ad slots filled with different ads of the same length. The times still fit the
+///   file; only the ads' words differ.
+/// - Ads in one and not the other, which depends on region, or ads of different lengths. Every
+///   time after the first difference is off.
+/// - A transcript made before any ads were inserted, while the file has them. The same.
+///
+/// A transcript of the listener's own file fixes the timing: its times are on the playback
+/// timeline, and its text has the file's own ads.
 ///
 /// Transcripts are made with `SpeechTranscriber` (iOS 26) from a downloaded file, and cached
 /// per file, since a new download can carry different ads.
 enum LocalTranscripts {
     /// The server transcript is treated as out of sync when it ends this much earlier (or
-    /// later) than the audio. An outro of music or silence explains a small difference; an
-    /// inserted ad is usually 30 seconds or more.
+    /// later) than the audio. An outro of music or silence the transcript doesn't cover
+    /// explains a small difference. Inserted ads come in 15, 30 or 60 second units, so a
+    /// single short ad can hide under this; equal totals with ads in different places can't
+    /// be seen from durations at all.
     static let durationMismatchThreshold: TimeInterval = 45
 
     static var isSupported: Bool {
@@ -56,7 +64,8 @@ enum LocalTranscripts {
     }
 
     /// Whether `serverTranscript` covers a noticeably different length of audio than the
-    /// listener's file, which is what inserted ads cause.
+    /// listener's file, which is what different inserted ads cause: more in the file, or more
+    /// in the copy the transcript was made from.
     static func isOutOfSync(serverTranscript: TranscriptModel, audioDuration: TimeInterval) -> Bool {
         guard audioDuration > 0, let transcriptEnd = serverTranscript.cues.map(\.endTime).max() else {
             return false
@@ -66,8 +75,10 @@ enum LocalTranscripts {
         return abs(difference) > durationMismatchThreshold
     }
 
-    /// Roughly how much ad time was inserted into the listener's file: how much longer it is
-    /// than `serverTranscript` covers. Nil when the file isn't longer.
+    /// Roughly how much more inserted ad time the listener's file has than the copy
+    /// `serverTranscript` was made from: how much longer it is than the transcript covers. Nil
+    /// when the file isn't longer. A lower bound on the file's inserted ads: the server's copy
+    /// can have inserted ads of its own.
     static func insertedAdDuration(serverTranscript: TranscriptModel, audioDuration: TimeInterval) -> TimeInterval? {
         guard audioDuration > 0, let transcriptEnd = serverTranscript.cues.map(\.endTime).max() else {
             return nil
@@ -134,7 +145,7 @@ enum LocalTranscripts {
     }
 
     /// Picks the transcript to use instead of `serverTranscript` (a generated transcript, or
-    /// a podcast's timed one, which is also cued against audio without inserted ads).
+    /// a podcast's timed one; either can have different inserted ads from the file).
     /// When it doesn't match the audio and there's no cached on-device transcript yet, queues
     /// one, and calls `completion` once it's done with whether it succeeded. Progress is
     /// reported with `stateChangedNotification`.
