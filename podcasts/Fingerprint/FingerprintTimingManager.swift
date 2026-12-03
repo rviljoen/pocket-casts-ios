@@ -133,6 +133,17 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
     private var onDemandFlag = CancellationFlag()
     private var onDemandTask: Task<Void, Never>?
 
+    /// Decode queue for the placement check, which runs when chapters load,
+    /// including when they're precomputed for episodes that aren't playing, so
+    /// it stays off the queues a spinner or the transcript view waits on.
+    private let placementQueue = DispatchQueue(
+        label: "au.com.pocketcasts.FingerprintTimingManager.placement",
+        qos: .utility
+    )
+    /// Placement checks already made, by `placementCacheKey`, since chapters can
+    /// load several times for one file. Only touched on `queue`.
+    private var placementChecks: [String: PlacementCheck] = [:]
+
     /// Accumulator backing the continuous transcript mapping (playback↔reference
     /// plus drift-filter state). The one-shot chapter resolve uses its own local
     /// accumulator and never mutates this one — see `resolvePlaybackTime`.
@@ -1953,6 +1964,199 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
         }
         saveReferenceData(data, for: episode)
         return reference.totalDuration
+    }
+
+    // MARK: - Placement Check
+
+    /// Where the listener's file lines up with the reference audio, sampled at
+    /// probes spread across the file. Where both have the same audio, a probe's
+    /// playback time is its reference time plus a fixed offset, and with no
+    /// inserted ad differences before it, that offset is about zero. An ad in only
+    /// one of them shifts every probe after it, even when other differences
+    /// balance the totals out, which comparing durations can't see.
+    struct PlacementCheck: Sendable {
+        struct Probe: Sendable {
+            /// Where the probe starts in the file.
+            let playbackTime: Double
+            /// Playback time minus reference time over the probe's matched audio,
+            /// or nil when nothing in it matched confidently (an ad in only the
+            /// file, or audio the matcher can't tell apart).
+            let offset: Double?
+        }
+
+        let probes: [Probe]
+
+        private var offsets: [Double] { probes.compactMap(\.offset) }
+
+        /// Whether the reference's timeline (and the generated transcript made from
+        /// the same audio) is off from the file. Nil when too few probes matched to
+        /// tell, such as a file that's mostly different audio.
+        var isMisplaced: Bool? {
+            let offsets = offsets
+            guard offsets.count >= max(2, probes.count / 2) else { return nil }
+            let misplaced = offsets.filter { abs($0) > FingerprintConstants.placementOffsetToleranceSeconds }
+            return misplaced.count >= FingerprintConstants.placementMinMisplacedProbes
+        }
+
+        /// How much ad time the file has that the reference doesn't: every rise in
+        /// the offset from one matched probe to the next is audio only the file
+        /// has, and every fall is audio only the reference has, so only the rises
+        /// count (and the first offset, when positive, for ads before it). A lower
+        /// bound, since a rise and a fall between the same two probes cancel out.
+        /// Nil when it's within tolerance.
+        var insertedAdDuration: TimeInterval? {
+            let tolerance = FingerprintConstants.placementOffsetToleranceSeconds
+            var previous = 0.0
+            var total = 0.0
+            for offset in offsets {
+                let rise = offset - previous
+                if rise > tolerance { total += rise }
+                previous = offset
+            }
+            return total > tolerance ? total : nil
+        }
+
+        var summary: String {
+            probes.map { probe in
+                let offset = probe.offset.map { String(format: "%+.1fs", $0) } ?? "no match"
+                return "\(String(format: "%.0f", probe.playbackTime))s: \(offset)"
+            }.joined(separator: ", ")
+        }
+    }
+
+    /// Checks where `episode`'s local file lines up with its reference audio (see
+    /// `PlacementCheck`). Fetches the reference when it isn't on disk yet. Nil when
+    /// there's no complete local file, no reference, or the check timed out.
+    /// Remembered per file, so a file is only checked once per launch.
+    func placementCheck(for episode: BaseEpisode) async -> PlacementCheck? {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        let episodeUuid = episode.uuid
+        guard let audioURL = LocalTranscripts.localAudioURL(for: episode) else {
+            FileLog.shared.addMessage("FingerprintTimingManager: no placement check for \(episodeUuid), it isn't downloaded")
+            return nil
+        }
+
+        let cacheKey = Self.placementCacheKey(episodeUuid: episodeUuid, audioURL: audioURL)
+        if let cacheKey, let cached = queue.sync(execute: { placementChecks[cacheKey] }) {
+            return cached
+        }
+
+        var reference = loadReference(for: episode)?.reference
+        if reference == nil,
+           let data = await FingerprintReferenceRetriever.shared.fetchReferenceData(
+               podcastUuid: episode.parentIdentifier(),
+               episodeUuid: episodeUuid
+           ),
+           let decoded = ReferenceFingerprint.decode(from: data) {
+            saveReferenceData(data, for: episode)
+            reference = decoded
+        }
+        guard let reference else {
+            FileLog.shared.addMessage("FingerprintTimingManager: no placement check for \(episodeUuid), it has no reference fingerprint")
+            return nil
+        }
+
+        let flag = CancellationFlag()
+        let timeoutTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(FingerprintConstants.placementTimeoutSeconds * 1_000_000_000))
+            flag.cancel()
+        }
+        defer { timeoutTask.cancel() }
+
+        let startDate = Date()
+        let probes: [PlacementCheck.Probe]? = await withCheckedContinuation { continuation in
+            placementQueue.async {
+                continuation.resume(returning: self.runPlacementProbes(
+                    audioURL: audioURL,
+                    reference: reference,
+                    episodeUuid: episodeUuid,
+                    flag: flag
+                ))
+            }
+        }
+        guard let probes else {
+            FileLog.shared.addMessage(
+                "FingerprintTimingManager: placement check of \(episodeUuid) gave up after \(Self.elapsedMs(since: startDate))ms"
+            )
+            return nil
+        }
+
+        let check = PlacementCheck(probes: probes)
+        let verdict = check.isMisplaced.map { $0 ? "reference is misplaced" : "reference lines up" } ?? "too few matches to tell"
+        FileLog.shared.addMessage(
+            "FingerprintTimingManager: placement check of \(episodeUuid): \(verdict) "
+                + "(file − reference at \(check.summary); took \(Self.elapsedMs(since: startDate))ms)"
+        )
+        if let cacheKey {
+            queue.sync { placementChecks[cacheKey] = check }
+        }
+        return check
+    }
+
+    /// Fingerprints a probe of `audioURL` at each point spread across it, each
+    /// matched on its own so one probe's anchors can't vouch for another's. Runs on
+    /// `placementQueue`. Nil when the file can't be read or `flag` is cancelled.
+    private func runPlacementProbes(
+        audioURL: URL,
+        reference: ReferenceFingerprint,
+        episodeUuid: String,
+        flag: CancellationFlag
+    ) -> [PlacementCheck.Probe]? {
+        guard let audioFile = try? AVAudioFile(forReading: audioURL) else { return nil }
+        let fileDuration = Double(audioFile.length) / audioFile.processingFormat.sampleRate
+        let probeLength = FingerprintConstants.placementProbeSeconds
+        guard fileDuration > probeLength * 2,
+              let (matcher, _) = buildMatcher(from: reference, episodeUuid: episodeUuid, audioDuration: fileDuration) else {
+            return nil
+        }
+
+        let count = min(
+            FingerprintConstants.placementMaxProbes,
+            max(FingerprintConstants.placementMinProbes, Int(fileDuration / FingerprintConstants.placementProbeSpacingSeconds))
+        )
+        var probes: [PlacementCheck.Probe] = []
+        for index in 0..<count {
+            // Centered in equal slices of the file, so the first and last probes
+            // aren't on its very start and end.
+            let start = Self.alignToWindowGrid((fileDuration - probeLength) * (Double(index) + 0.5) / Double(count))
+            var acc = MappingAccumulator()
+            do {
+                try streamFingerprintBounded(
+                    audioFileURL: audioURL,
+                    startSeconds: start,
+                    endSeconds: start + probeLength,
+                    matcher: matcher,
+                    flag: flag,
+                    into: &acc
+                )
+            } catch StreamError.cancelled {
+                return nil
+            } catch {
+                probes.append(PlacementCheck.Probe(playbackTime: start, offset: nil))
+                continue
+            }
+            probes.append(PlacementCheck.Probe(playbackTime: start, offset: Self.medianOffset(of: acc.playbackToReference)))
+        }
+        return probes
+    }
+
+    /// The median of `playbackTime − referenceTime` over a probe's committed
+    /// anchors, or nil when it has fewer than the drift filter commits at once.
+    private static func medianOffset(of entries: [TimeMappingEntry]) -> Double? {
+        guard entries.count >= FingerprintConstants.driftBootstrapCount else { return nil }
+        let offsets = entries.map { $0.playbackTime - $0.referenceTime }.sorted()
+        return offsets[offsets.count / 2]
+    }
+
+    /// Identifies the exact file a placement check was made of: a new download of
+    /// the episode can have different ads.
+    private static func placementCacheKey(episodeUuid: String, audioURL: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: audioURL.path),
+              let size = attributes[.size] as? NSNumber,
+              let modified = attributes[.modificationDate] as? Date else {
+            return nil
+        }
+        return "\(episodeUuid)|\(audioURL.path)|\(size)|\(modified.timeIntervalSince1970)"
     }
 
     // MARK: - Helpers

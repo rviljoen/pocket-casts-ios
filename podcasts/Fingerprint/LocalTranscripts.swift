@@ -150,16 +150,21 @@ enum LocalTranscripts {
     /// one, and calls `completion` once it's done with whether it succeeded. Progress is
     /// reported with `stateChangedNotification`.
     ///
-    /// - Parameter urgent: Whether the episode is wanted now (it's playing, or its transcript
-    ///   is open), which puts it at the front of the queue. Prefetching passes false.
+    /// - Parameters:
+    ///   - urgent: Whether the episode is wanted now (it's playing, or its transcript is
+    ///     open), which puts it at the front of the queue. Prefetching passes false.
+    ///   - outOfSync: Whether the transcript is known not to match the audio, from a
+    ///     fingerprint placement check, which sees ads in different places that equal
+    ///     durations hide. Nil to compare durations with `isOutOfSync`.
     static func source(replacing serverTranscript: TranscriptModel,
                        for episode: BaseEpisode,
                        audioDuration: TimeInterval,
                        chapterBreaks: [ChapterBreak] = [],
                        urgent: Bool = true,
+                       outOfSync: Bool? = nil,
                        completion: (@Sendable (Bool) -> Void)? = nil) -> Source {
         let audioDuration = audioDuration > 0 ? audioDuration : episode.duration
-        guard isOutOfSync(serverTranscript: serverTranscript, audioDuration: audioDuration) else {
+        guard outOfSync ?? isOutOfSync(serverTranscript: serverTranscript, audioDuration: audioDuration) else {
             return .server
         }
         return onDeviceSource(for: episode, chapterBreaks: chapterBreaks, urgent: urgent, completion: completion)
