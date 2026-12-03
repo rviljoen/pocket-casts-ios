@@ -28,6 +28,12 @@ public class ApiServerHandler {
     }
 
     public func saveCompleted(episode: BaseEpisode) {
+        savePlayingStatus(episode: episode)
+    }
+
+    /// Sends the episode's playing status and position right away. Unlike `saveUpTo`, this isn't
+    /// throttled, so a status change isn't dropped when it follows another save closely.
+    public func savePlayingStatus(episode: BaseEpisode) {
         if let episode = episode as? Episode {
             let saveOperation = PositionSyncTask(upTo: episode.playedUpTo, duration: episode.duration, episode: episode)
             apiQueue.addOperation(saveOperation)
