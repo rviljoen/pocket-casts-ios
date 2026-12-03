@@ -1935,6 +1935,26 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
         return gap <= FingerprintConstants.highlightMaxGapSeconds
     }
 
+    /// How long the reference audio is: the server's copy of the episode, which the generated
+    /// transcript and the fingerprint were made from. Comparing it with the listener's file
+    /// shows inserted ad time without the noise of an outro the transcript doesn't cover.
+    /// Loaded from disk, or else fetched and saved there for the resolves that need it later.
+    /// Nil when the episode has no reference fingerprint.
+    func referenceAudioDuration(for episode: BaseEpisode) async -> TimeInterval? {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        if let reference = loadReference(for: episode)?.reference {
+            return reference.totalDuration
+        }
+        guard let data = await FingerprintReferenceRetriever.shared.fetchReferenceData(
+            podcastUuid: episode.parentIdentifier(),
+            episodeUuid: episode.uuid
+        ), let reference = ReferenceFingerprint.decode(from: data) else {
+            return nil
+        }
+        saveReferenceData(data, for: episode)
+        return reference.totalDuration
+    }
+
     // MARK: - Helpers
 
     private func loadReference(for episode: BaseEpisode) -> (data: Data, reference: ReferenceFingerprint)? {
