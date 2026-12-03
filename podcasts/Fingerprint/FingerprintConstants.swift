@@ -177,4 +177,35 @@ enum FingerprintConstants {
     /// a stalled download, or an episode that never caches to disk at all (HLS,
     /// video, user uploads).
     static let bookmarkSeekBufferStallSeconds: TimeInterval = 8
+
+    // MARK: - Placement check
+
+    /// Audio fingerprinted at each probe of the placement check. Long enough for
+    /// the drift filter to commit anchors on matched content (an 8s window every
+    /// second, `driftBootstrapCount` in a row).
+    static let placementProbeSeconds: Double = 30
+
+    /// Roughly how far apart the probes are. A difference in inserted ads moves
+    /// every probe after it, so this bounds how much of the file an ad near its
+    /// end can affect without being seen.
+    static let placementProbeSpacingSeconds: Double = 120
+
+    /// Bounds on the number of probes, whatever the episode's length.
+    static let placementMinProbes: Int = 3
+    static let placementMaxProbes: Int = 16
+
+    /// How far a probe's playback time may be from its reference time before the
+    /// reference's timeline counts as misplaced there. Fingerprint offsets are
+    /// accurate to about a second; this leaves room for encoder padding and a
+    /// slightly different intro, and is close enough for chapter starts.
+    static let placementOffsetToleranceSeconds: Double = 6
+
+    /// Misplaced probes needed before the reference's timeline counts as not
+    /// matching the file. More than one, so a single probe matching repeated
+    /// audio (a jingle, a recurring sponsor read) at the wrong place can't flip it.
+    static let placementMinMisplacedProbes: Int = 2
+
+    /// Hard timeout for the whole check. On expiry there's no verdict, and the
+    /// caller falls back to comparing durations.
+    static let placementTimeoutSeconds: TimeInterval = 30
 }
