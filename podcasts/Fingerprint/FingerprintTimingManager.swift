@@ -1974,8 +1974,8 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
     /// inserted ad differences before it, that offset is about zero. An ad in only
     /// one of them shifts every probe after it, even when other differences
     /// balance the totals out, which comparing durations can't see.
-    struct PlacementCheck: Sendable {
-        struct Probe: Sendable {
+    struct PlacementCheck: Sendable, Codable {
+        struct Probe: Sendable, Codable {
             /// Where the probe starts in the file.
             let playbackTime: Double
             /// Playback time minus reference time over the probe's matched audio,
@@ -2027,7 +2027,8 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
     /// Checks where `episode`'s local file lines up with its reference audio (see
     /// `PlacementCheck`). Fetches the reference when it isn't on disk yet. Nil when
     /// there's no complete local file, no reference, or the check timed out.
-    /// Remembered per file, so a file is only checked once per launch.
+    /// Remembered per file, in memory and next to the file on disk, so a file is
+    /// only checked once.
     func placementCheck(for episode: BaseEpisode) async -> PlacementCheck? {
         dispatchPrecondition(condition: .notOnQueue(queue))
         let episodeUuid = episode.uuid
@@ -2039,6 +2040,12 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
         let cacheKey = Self.placementCacheKey(episodeUuid: episodeUuid, audioURL: audioURL)
         if let cacheKey, let cached = queue.sync(execute: { placementChecks[cacheKey] }) {
             return cached
+        }
+        if let stored = Self.loadPlacementCheck(for: episode, audioURL: audioURL) {
+            if let cacheKey {
+                queue.sync { placementChecks[cacheKey] = stored }
+            }
+            return stored
         }
 
         var reference = loadReference(for: episode)?.reference
@@ -2090,7 +2097,58 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
         if let cacheKey {
             queue.sync { placementChecks[cacheKey] = check }
         }
+        Self.savePlacementCheck(check, for: episode, audioURL: audioURL)
         return check
+    }
+
+    /// A placement check saved next to the audio file, with the file's identity
+    /// (size and modification time) it was made from. The path isn't part of the
+    /// identity, since the app's container moves when the app is updated.
+    private struct StoredPlacementCheck: Codable {
+        let fileIdentity: String
+        let check: PlacementCheck
+    }
+
+    private static func placementCheckPath(for episode: BaseEpisode) -> String {
+        (DownloadManager.shared.path(for: episode) as NSString).deletingPathExtension + ".place.fp.json"
+    }
+
+    private static func placementFileIdentity(of audioURL: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: audioURL.path),
+              let size = attributes[.size] as? NSNumber,
+              let modified = attributes[.modificationDate] as? Date else {
+            return nil
+        }
+        return "\(size)|\(modified.timeIntervalSince1970)"
+    }
+
+    /// The saved placement check of `episode`'s file, if it was made from this
+    /// exact file. A new download can carry different ads, so a stale one is ignored.
+    private static func loadPlacementCheck(for episode: BaseEpisode, audioURL: URL) -> PlacementCheck? {
+        guard let data = FileManager.default.contents(atPath: placementCheckPath(for: episode)),
+              let stored = try? JSONDecoder().decode(StoredPlacementCheck.self, from: data),
+              let identity = placementFileIdentity(of: audioURL),
+              stored.fileIdentity == identity else {
+            return nil
+        }
+        return stored.check
+    }
+
+    private static func savePlacementCheck(_ check: PlacementCheck, for episode: BaseEpisode, audioURL: URL) {
+        guard let identity = placementFileIdentity(of: audioURL) else { return }
+        do {
+            let data = try JSONEncoder().encode(StoredPlacementCheck(fileIdentity: identity, check: check))
+            try data.write(to: URL(fileURLWithPath: placementCheckPath(for: episode)), options: .atomic)
+        } catch {
+            FileLog.shared.addMessage(
+                "FingerprintTimingManager: failed to save the placement check of \(episode.uuid) — \(error.localizedDescription)"
+            )
+        }
+    }
+
+    /// Deletes `episode`'s saved placement check, for when its file is deleted.
+    static func removePlacementCheck(for episode: BaseEpisode) {
+        try? FileManager.default.removeItem(atPath: placementCheckPath(for: episode))
     }
 
     /// Fingerprints a probe of `audioURL` at each point spread across it, each
