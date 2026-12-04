@@ -545,8 +545,9 @@ class DefaultPlayer: PlaybackProtocol, Hashable {
             proxy.sampleCount += Float64(numberFrames)
             guard referenceToSelf.volumeBoostEnabled, let highPassFilter = proxy.highPassFilter, proxy.peakLimiter != nil else {
                 // no effects enabled, so just play normally
-                guard MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut) == noErr else {
-                    referenceToSelf.handlePlaybackError("MTAudioProcessingTapGetSourceAudio failed")
+                let sourceStatus = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut)
+                guard sourceStatus == noErr else {
+                    referenceToSelf.handlePlaybackError("MTAudioProcessingTapGetSourceAudio failed (OSStatus \(sourceStatus))")
                     return
                 }
 #if os(tvOS)
@@ -574,8 +575,9 @@ class DefaultPlayer: PlaybackProtocol, Hashable {
 
             if let vbnState = proxy.voiceBoostNState {
                 // Use VoiceBoostN processing
-                guard MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut) == noErr else {
-                    referenceToSelf.handlePlaybackError("MTAudioProcessingTapGetSourceAudio failed")
+                let sourceStatus = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut)
+                guard sourceStatus == noErr else {
+                    referenceToSelf.handlePlaybackError("MTAudioProcessingTapGetSourceAudio failed (OSStatus \(sourceStatus))")
                     return
                 }
 
