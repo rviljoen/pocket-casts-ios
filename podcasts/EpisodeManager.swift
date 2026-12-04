@@ -565,6 +565,8 @@ class EpisodeManager: NSObject {
         // an on-device transcript and a placement check only match the file just deleted
         LocalTranscripts.removeTranscript(for: episode.uuid)
         FingerprintTimingManager.removePlacementCheck(for: episode)
+        // and the other fingerprint files saved next to it
+        FingerprintTimingManager.removeFiles(for: episode)
         #endif
     }
 
