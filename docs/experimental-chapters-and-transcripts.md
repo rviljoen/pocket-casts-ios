@@ -83,6 +83,8 @@ Notes:
                                         quote placement + AD chapters
 ```
 
+For every combination of transcript and show notes, see the summary in 2.1.1.
+
 New chapter priority in `ChapterManager.parseLocalAndRemoteChapters`:
 
 | Priority | Source | Origin |
@@ -104,6 +106,57 @@ LLM chapter origins (`ChapterOrigin`):
 | `.llmTranscriptGenerated` | Chapters made from a transcript alone | Playback |
 
 `usesReferenceTimeline` is true only for `.generated` and `.llmTranscriptAligned`; those seek through `GeneratedChapterSeeker`. The chapters header shows a different AI note for each kind, and the chapter counter shows a sparkles icon for all LLM chapters.
+
+### 2.1.1 Summary: what happens in each case
+
+Chapters in the file win, then Podlove or Podcast Index chapters from the feed. The tables below apply only when neither exists. Whatever they give no chapters for falls back to the server's generated chapters, if there are any, and otherwise to no chapters.
+
+**The transcript, and whether it matches the file** (2.4):
+
+| # | Transcript | Matches the file? |
+|---|---|---|
+| P1 | Podcast's, timed | Yes (lengths within 45s) |
+| P2 | Podcast's, timed | No, on-device transcript ready |
+| P3 | Podcast's, timed | No, on-device transcript being made |
+| P4 | Podcast's, timed | No, and can't transcribe (not downloaded, or before iOS 26) |
+| G1 | Generated | Yes (placement check; lengths when there's no verdict) |
+| G2 | Generated | No, but the file only lacks the reference's pre-roll, and there's no on-device transcript yet |
+| G3 | Generated | No, on-device transcript ready |
+| G4 | Generated | No, on-device transcript being made |
+| G5 | Generated | No, and can't transcribe |
+| N1 | None (no timed transcript at all) | n/a, on-device transcript ready |
+| N2 | None | n/a, on-device transcript being made (only once the episode plays) |
+| N3 | None | n/a, and not transcribed (precomputing, can't transcribe, or AI chapters off) |
+
+A podcast transcript that's only HTML or plain text counts as none, and the generated one is used if there is one.
+
+**Action, by what the show notes have** (2.3, 2.5):
+
+| # | Show notes timestamps | Show notes topics (3 or more) | Neither, or no show notes |
+|---|---|---|---|
+| P1 | Keep the timestamps, add ads found in the podcast's transcript → `.llmShowNotes` | Place the topics on the podcast's transcript → `.llmPodcastTranscriptAligned` ¹ | Chapters from the podcast's transcript → `.llmTranscriptGenerated` |
+| P2 | Place again on the on-device transcript → `.llmLocalTranscriptAligned` ² | Place on the on-device transcript → `.llmLocalTranscriptAligned` ¹ | Chapters from the on-device transcript |
+| P3 | Keep the timestamps, no ads; becomes P2 when ready ³ | No AI chapters; becomes P2 when ready ³ | No AI chapters; becomes P2 when ready ³ |
+| P4 | Keep the timestamps, no ads | No AI chapters | No AI chapters |
+| G1 | Keep the timestamps, no ads | Place on the generated transcript → `.llmTranscriptAligned` ⁴ | No AI chapters: the server's generated chapters are made from the same transcript |
+| G2 | Place again on the moved generated transcript → `.llmShiftedTranscriptAligned` ² | Place on the moved generated transcript → `.llmShiftedTranscriptAligned` ¹ | Chapters from the moved generated transcript |
+| G3 | Place again on the on-device transcript ² | Place on the on-device transcript ¹ | Chapters from the on-device transcript |
+| G4 | Keep the timestamps, no ads; becomes G3 when ready ³ | As G1 meanwhile; becomes G3 when ready ³ | No AI chapters; becomes G3 when ready ³ |
+| G5 | Keep the timestamps, no ads | As G1 | No AI chapters |
+| N1 | Place again on the on-device transcript ² | Place on the on-device transcript ¹ | Chapters from the on-device transcript |
+| N2 | Keep the timestamps, no ads; becomes N1 when ready ³ | No AI chapters; becomes N1 when ready ³ | No AI chapters; becomes N1 when ready ³ |
+| N3 | Keep the timestamps, no ads | No AI chapters | No AI chapters |
+
+Notes:
+1. If too few topics can be placed, chapters are made from that same transcript instead (`.llmTranscriptGenerated`), so the ads are still marked.
+2. Placed by title, with the timestamps as hints, which also finds the ads. With fewer than 3 timestamped chapters, or if placing fails, the timestamps are kept as they are.
+3. Only the player reloads the chapters when the on-device transcript is ready. The download prefetcher queues the transcription for P3 and G4 and precomputes once it's done. It never starts one for N2.
+4. Seeks through fingerprinting. Ads that the placement check shows are only in the server's audio are dropped. If the topics can't be placed, the server's generated chapters are used.
+
+**Conditions on these:**
+- **Topics on the generated transcript** (G rows, middle column) need the server to have generated chapters for the episode. Without them, there are no AI chapters from the topics.
+- **Chapters from a transcript alone** (last column) need the episode to be at least 10 minutes long.
+- **AI chapters turned off:** the podcast's transcript isn't used for topics, and nothing is placed on a generated one, since there are no generated chapters. No transcript-only chapters are made, no ads are added to P1 timestamps, and nothing is transcribed for N rows. What remains is show notes timestamps, handled as in the first column for the P and G rows: P3 and G4 still transcribe on device, then place them again.
 
 ### 2.2 LLM settings and requests
 
