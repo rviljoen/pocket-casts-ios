@@ -25,7 +25,7 @@ class UpNextNowPlayingCell: ThemeableListCell {
     @IBOutlet var dateLabel: ThemeableLabel! {
         didSet {
             dateLabel.style = .primaryText02
-            dateLabel.font = UIFont.font(ofSize: 12, weight: .semibold, scalingWith: .caption1)
+            dateLabel.font = UIFont.font(ofSize: 13, scalingWith: .footnote)
             dateLabel.adjustsFontForContentSizeCategory = true
         }
     }
@@ -59,23 +59,35 @@ class UpNextNowPlayingCell: ThemeableListCell {
 
     @IBOutlet var progressViewWidthConstraint: NSLayoutConstraint!
 
-    @IBOutlet private var dateLeadingToArtworkConstraint: NSLayoutConstraint!
-    @IBOutlet private var dateTopToBackgroundConstraint: NSLayoutConstraint!
+    @IBOutlet private var titleLeadingToArtworkConstraint: NSLayoutConstraint!
+    @IBOutlet private var titleTopToBackgroundConstraint: NSLayoutConstraint!
     @IBOutlet private var artworkCenterYConstraint: NSLayoutConstraint!
     @IBOutlet private var animationLeadingToTitleConstraint: NSLayoutConstraint!
     @IBOutlet private var disclosureCenterYConstraint: NSLayoutConstraint!
 
     private lazy var stackedConstraints: [NSLayoutConstraint] = [
-        dateLabel.leadingAnchor.constraint(equalTo: roundedBackgroundView.leadingAnchor, constant: 12),
-        dateLabel.trailingAnchor.constraint(equalTo: roundedBackgroundView.trailingAnchor, constant: -12),
-        dateLabel.topAnchor.constraint(equalTo: podcastImage.bottomAnchor, constant: 8),
+        episodeTitle.leadingAnchor.constraint(equalTo: roundedBackgroundView.leadingAnchor, constant: 12),
+        episodeTitle.trailingAnchor.constraint(equalTo: roundedBackgroundView.trailingAnchor, constant: -12),
+        episodeTitle.topAnchor.constraint(equalTo: podcastImage.bottomAnchor, constant: 8),
         podcastImage.topAnchor.constraint(equalTo: roundedBackgroundView.topAnchor, constant: 10),
         disclosureImageView.centerYAnchor.constraint(equalTo: podcastImage.centerYAnchor)
     ]
 
+    /// Spans the text beside the artwork, from the title to the status row, to center it vertically.
+    private lazy var textLayoutGuide: UILayoutGuide = {
+        let guide = UILayoutGuide()
+        roundedBackgroundView.addLayoutGuide(guide)
+        NSLayoutConstraint.activate([
+            guide.topAnchor.constraint(equalTo: episodeTitle.topAnchor),
+            guide.bottomAnchor.constraint(equalTo: timeRemainingLabel.bottomAnchor)
+        ])
+        return guide
+    }()
+
     private lazy var sideBySideConstraints: [NSLayoutConstraint] = [
-        dateLeadingToArtworkConstraint,
-        dateTopToBackgroundConstraint,
+        titleLeadingToArtworkConstraint,
+        titleTopToBackgroundConstraint,
+        textLayoutGuide.centerYAnchor.constraint(equalTo: roundedBackgroundView.centerYAnchor),
         artworkCenterYConstraint,
         animationLeadingToTitleConstraint,
         disclosureCenterYConstraint
@@ -118,7 +130,7 @@ class UpNextNowPlayingCell: ThemeableListCell {
             podcastImage.setUserEpisode(uuid: episode.uuid, size: .list)
         }
 
-        EpisodeDateHelper.setDate(episode: episode, on: dateLabel, tintColor: ThemeColor.primaryText02(for: themeOverride))
+        EpisodeDateHelper.setDate(episode: episode, on: dateLabel, tintColor: ThemeColor.primaryText02(for: themeOverride), uppercased: false)
         localTranscriptIndicator?.themeOverride = themeOverride
         localTranscriptIndicator?.episode = self.episode ?? episode
 
@@ -302,9 +314,13 @@ class UpNextNowPlayingCell: ThemeableListCell {
         invalidateIntrinsicContentSize()
     }
 
+    /// Whether the text is below the artwork (at accessibility sizes) or beside it; nil until first laid out.
+    private var isStackedLayout: Bool?
+
     private func updateLayout() {
         let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        guard stackedConstraints.first?.isActive != stacked else { return }
+        guard stacked != isStackedLayout else { return }
+        isStackedLayout = stacked
 
         if stacked {
             NSLayoutConstraint.deactivate(sideBySideConstraints)

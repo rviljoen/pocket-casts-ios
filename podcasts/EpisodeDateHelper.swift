@@ -15,8 +15,10 @@ struct EpisodeDateHelper {
     }
 
     #if !os(watchOS)
-        static func setDate(episode: BaseEpisode, on label: UILabel, tintColor: UIColor?) {
-            let episodeDate = DateFormatHelper.shared.tinyLocalizedFormat(episode.publishedDate).localizedUppercase
+        /// - Parameter uppercased: Whether to show the date and the bonus or trailer tag in capitals.
+        static func setDate(episode: BaseEpisode, on label: UILabel, tintColor: UIColor?, uppercased: Bool = true) {
+            let casing: (String) -> String = { uppercased ? $0.localizedUppercase : $0 }
+            let episodeDate = casing(DateFormatHelper.shared.tinyLocalizedFormat(episode.publishedDate))
 
             guard let episode = episode as? Episode else {
                 label.text = episodeDate
@@ -25,9 +27,9 @@ struct EpisodeDateHelper {
             }
 
             if episode.isBonus() {
-                setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor, indicatorText: L10n.episodeIndicatorBonus.localizedUppercase)
+                setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor, indicatorText: casing(L10n.episodeIndicatorBonus))
             } else if episode.isTrailer() {
-                let indicator = seasonTrailerText(episode.seasonNumber).localizedUppercase
+                let indicator = casing(seasonTrailerText(episode.seasonNumber))
                 setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor, indicatorText: indicator)
             } else {
                 setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor)
