@@ -116,8 +116,14 @@ final class LocalTranscriptPrefetcher: NSObject {
     }
 
     /// Runs the chapter pipeline for the episode on a chapter manager of its own, which makes
-    /// and caches the AI requests without touching what's playing.
+    /// and caches the AI requests without touching what's playing. Skipped for the episode in
+    /// the player, whose chapter manager loads (or reloads) the same chapters itself: running
+    /// both repeats the placement check and the placing, and the requests are shared anyway.
     private static func precomputeChapters(episodeUUID: String, duration: TimeInterval) async {
+        if await MainActor.run(body: { PlaybackManager.shared.isCurrentEpisode(uuid: episodeUUID) }) {
+            log("\(episodeUUID) is in the player, leaving its chapters to the player")
+            return
+        }
         guard let episode = DataManager.shared.findEpisode(uuid: episodeUUID) else { return }
         log("precomputing chapters for \(episodeUUID)")
         await ChapterManager().precomputeLLMChapters(for: episode, duration: duration)
