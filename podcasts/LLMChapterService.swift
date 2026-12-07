@@ -142,6 +142,11 @@ actor LLMChapterService {
     /// When the next topic starts within this long after an ad, it's moved to the end of the
     /// ad instead of the interrupted topic getting a chapter that short where it resumes.
     private static let minimumResumedDuration: TimeInterval = 30
+
+    /// An ad starting this close to the start of the episode starts at 0:00, so the first topic
+    /// doesn't keep a chapter of a second or so before it (the ad's quote is rarely at exactly 0).
+    private static let leadingAdSnap: TimeInterval = 5
+
     /// Prefix for ad chapter titles. Keeping it fixed lets the chapter filter keywords
     /// setting deselect every ad chapter with one keyword.
     private static let adTitlePrefix = "AD:"
@@ -1052,7 +1057,7 @@ actor LLMChapterService {
     }
 
     private struct PlacedAd {
-        let startTime: TimeInterval
+        var startTime: TimeInterval
         /// Where content resumes, or nil when the ad runs to the end of the episode.
         var endTime: TimeInterval?
         var sponsors: [String]
@@ -1149,7 +1154,10 @@ actor LLMChapterService {
     /// so the content after an ad is never counted as part of the ad.
     private static func insertAds(_ ads: [PlacedAd], into topics: [LLMChapterCache.Entry.CachedChapter]) -> [LLMChapterCache.Entry.CachedChapter] {
         var chapters = topics
-        for ad in ads {
+        for var ad in ads {
+            if ad.startTime < leadingAdSnap {
+                ad.startTime = 0
+            }
             let adEnd = ad.endTime ?? .infinity
             let isInsideAd: (LLMChapterCache.Entry.CachedChapter) -> Bool = { $0.startTime >= ad.startTime && $0.startTime < adEnd }
             let inside = chapters.filter(isInsideAd)
