@@ -326,7 +326,8 @@ class ChapterManager: @unchecked Sendable {
     /// Timestamped chapters from the show notes when there are any. Otherwise, when the
     /// show notes list the episode's topics, the topics placed on a timed transcript (the
     /// podcast's own, or the generated one when the server generated chapters for it). When
-    /// they don't, chapters made from a transcript on the file's timeline alone.
+    /// they don't, or the topics can't be placed on a transcript of the file's own timeline,
+    /// chapters made from that transcript alone.
     private func loadLLMChapters(for episode: BaseEpisode, duration: TimeInterval, generatedChapters: [GeneratedChapter]?) async throws -> LLMChapters? {
         let podcastUuid = episode.parentIdentifier()
         let showNotes = (try? await showInfoCoordinator.loadShowNotes(podcastUuid: podcastUuid, episodeUuid: episode.uuid)) ?? ""
@@ -384,7 +385,25 @@ class ChapterManager: @unchecked Sendable {
             episodeTitle: episode.title,
             duration: duration
         )
-        return aligned.isEmpty ? nil : (aligned, origin)
+        guard aligned.isEmpty else { return (aligned, origin) }
+
+        // The topics couldn't be placed (the show notes may describe a different cut of the
+        // episode), which would also lose the ads found with them. On a transcript of the file's
+        // own timeline, chapters made from the transcript alone still mark the ads. On the
+        // generated transcript, the server's chapters are made from it already.
+        let audioDuration = duration > 0 ? duration : episode.duration
+        guard origin != .llmTranscriptAligned, !Settings.disableAiChapters, audioDuration >= LLMChapterService.minimumGenerationDuration else {
+            return nil
+        }
+        FileLog.shared.addMessage("ChapterManager [debug]: couldn't place the show notes topics of \(episode.uuid), making chapters from the \(origin.transcriptDescription) transcript instead")
+        let generated = await LLMChapterService.shared.generateChapters(
+            episodeUUID: episode.uuid,
+            transcript: transcript,
+            transcriptSource: origin.transcriptDescription,
+            episodeTitle: episode.title,
+            duration: duration
+        )
+        return generated.isEmpty ? nil : (generated, .llmTranscriptGenerated)
     }
 
     /// Chapters made from the episode's transcript alone, for show notes that don't list its
