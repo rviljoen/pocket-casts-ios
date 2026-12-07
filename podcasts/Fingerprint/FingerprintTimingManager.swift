@@ -1998,6 +1998,20 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
             return misplaced.count >= FingerprintConstants.placementMinMisplacedProbes
         }
 
+        /// The one offset every matched probe agrees on, within the tolerance, when the
+        /// reference's timeline is misplaced: the difference in inserted ads is all before the
+        /// first probe, and the rest of the file is the reference moved by this much. Nil when
+        /// it isn't misplaced, too few probes matched to tell, or the offset changes along the
+        /// file (ads that differ further in).
+        var constantOffset: Double? {
+            let offsets = offsets.sorted()
+            guard isMisplaced == true, let lowest = offsets.first, let highest = offsets.last,
+                  highest - lowest <= FingerprintConstants.placementOffsetToleranceSeconds else {
+                return nil
+            }
+            return offsets[offsets.count / 2]
+        }
+
         /// How much ad time the file has that the reference doesn't: every rise in
         /// the offset from one matched probe to the next is audio only the file
         /// has, and every fall is audio only the reference has, so only the rises

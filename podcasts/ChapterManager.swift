@@ -17,12 +17,16 @@ enum ChapterOrigin {
     /// on-device transcript of the listener's own file, made because the generated
     /// transcript didn't match it (dynamic ads).
     case llmLocalTranscriptAligned
+    /// Topics listed in the show notes without timestamps, placed by the LLM on the generated
+    /// transcript moved onto the listener's file: the file is the reference audio without a
+    /// pre-roll ad, so every time in it is off by the same amount.
+    case llmShiftedTranscriptAligned
     /// Topics listed in the show notes without timestamps, placed by the LLM on the
     /// podcast's own timed transcript, which matched the length of the listener's file.
     case llmPodcastTranscriptAligned
     /// Made by the LLM from a transcript alone, because the show notes don't list the
     /// episode's topics. Always on the playback timeline: the transcript is an on-device one,
-    /// or the podcast's own that matches the file.
+    /// the podcast's own that matches the file, or the generated one moved onto the file.
     case llmTranscriptGenerated
     case unknown
 
@@ -46,13 +50,14 @@ enum ChapterOrigin {
     /// Whether the chapters are show notes topics the LLM placed on a transcript, rather
     /// than timestamps written in the show notes.
     var isFromShowNotesTopics: Bool {
-        self == .llmTranscriptAligned || self == .llmLocalTranscriptAligned || self == .llmPodcastTranscriptAligned
+        self == .llmTranscriptAligned || self == .llmLocalTranscriptAligned || self == .llmShiftedTranscriptAligned || self == .llmPodcastTranscriptAligned
     }
 
     /// The transcript topics were placed on, for the LLM debug log.
     var transcriptDescription: String {
         switch self {
         case .llmLocalTranscriptAligned: "on-device"
+        case .llmShiftedTranscriptAligned: "shifted server-generated"
         case .llmPodcastTranscriptAligned: "podcast's own"
         default: "server-generated"
         }
@@ -72,6 +77,8 @@ enum ChapterOrigin {
             "llm_transcript_aligned"
         case .llmLocalTranscriptAligned:
             "llm_local_transcript_aligned"
+        case .llmShiftedTranscriptAligned:
+            "llm_shifted_transcript_aligned"
         case .llmPodcastTranscriptAligned:
             "llm_podcast_transcript_aligned"
         case .llmTranscriptGenerated:
@@ -456,7 +463,8 @@ class ChapterManager: @unchecked Sendable {
     /// Show notes timestamps are for the episode without dynamically inserted ads. When the
     /// listener's file has them (the reference transcript is a different length from it),
     /// every timestamp after an inserted ad is early, and the ads aren't chapters. Then the
-    /// chapters are placed again on an on-device transcript of the file, by title with the
+    /// chapters are placed again on an on-device transcript of the file, or on the generated
+    /// transcript moved onto the file when it only lacks a pre-roll, by title with the
     /// timestamps as hints, which also finds the ads.
     ///
     /// When the file matches the podcast's own timed transcript, the timestamps are right, but
@@ -478,7 +486,7 @@ class ChapterManager: @unchecked Sendable {
                 FileLog.shared.addMessage("ChapterManager [debug]: no timed transcript to check \(episode.uuid)'s show notes timestamps for inserted ads yet")
                 return nil
             }
-            return await placeShowNotesChapters(chapters, onDeviceTranscript: onDeviceTranscript, insertedAdDuration: nil, for: episode, duration: duration)
+            return await placeShowNotesChapters(chapters, transcript: onDeviceTranscript, origin: .llmLocalTranscriptAligned, insertedAdDuration: nil, for: episode, duration: duration)
         }
 
         guard let alignment = await transcriptForAlignment(reference, episode: episode, duration: duration) else {
@@ -500,27 +508,28 @@ class ChapterManager: @unchecked Sendable {
             return (withAds, .llmShowNotes)
         }
 
-        guard origin == .llmLocalTranscriptAligned else { return nil }
-        return await placeShowNotesChapters(chapters, onDeviceTranscript: transcript, insertedAdDuration: alignment.insertedAdDuration, for: episode, duration: duration)
+        guard origin == .llmLocalTranscriptAligned || origin == .llmShiftedTranscriptAligned else { return nil }
+        return await placeShowNotesChapters(chapters, transcript: transcript, origin: origin, insertedAdDuration: alignment.insertedAdDuration, for: episode, duration: duration)
     }
 
-    /// Places the show notes chapters on an on-device transcript of the file, by title with
-    /// their timestamps as hints, finding the ads as it goes.
-    private func placeShowNotesChapters(_ chapters: [ChapterInfo], onDeviceTranscript: TranscriptModel, insertedAdDuration: TimeInterval?, for episode: BaseEpisode, duration: TimeInterval) async -> LLMChapters? {
+    /// Places the show notes chapters on a transcript on the file's timeline (an on-device one,
+    /// or the generated one moved onto the file), by title with their timestamps as hints,
+    /// finding the ads as it goes.
+    private func placeShowNotesChapters(_ chapters: [ChapterInfo], transcript: TranscriptModel, origin: ChapterOrigin, insertedAdDuration: TimeInterval?, for episode: BaseEpisode, duration: TimeInterval) async -> LLMChapters? {
         guard chapters.count >= LLMChapterService.minimumTopicCount else { return nil }
 
-        FileLog.shared.addMessage("ChapterManager [debug]: placing \(chapters.count) show notes chapters on the on-device transcript of \(episode.uuid)")
+        FileLog.shared.addMessage("ChapterManager [debug]: placing \(chapters.count) show notes chapters on the \(origin.transcriptDescription) transcript of \(episode.uuid)")
         let aligned = await LLMChapterService.shared.alignTopics(
             episodeUUID: episode.uuid,
             topics: chapters.map(\.title),
             topicHints: chapters.map(\.startTime.seconds),
-            transcript: onDeviceTranscript,
-            transcriptSource: "on-device",
+            transcript: transcript,
+            transcriptSource: origin.transcriptDescription,
             insertedAdDuration: insertedAdDuration,
             episodeTitle: episode.title,
             duration: duration
         )
-        return aligned.isEmpty ? nil : (aligned, .llmLocalTranscriptAligned)
+        return aligned.isEmpty ? nil : (aligned, origin)
     }
 
     /// A timed transcript of the episode to place show notes topics on, or to compare with
@@ -573,7 +582,9 @@ class ChapterManager: @unchecked Sendable {
     /// can't tell, a file of a different length is taken to have different ads. When they
     /// differ, the reference's times drift from the file. Then an on-device transcript of the
     /// file is used instead, once one exists, and until then a transcription starts in the
-    /// background that reloads the chapters when it finishes. Meanwhile:
+    /// background that reloads the chapters when it finishes. Except when the file is the
+    /// reference audio without a pre-roll ad (see `missingPreRollShift`): then the generated
+    /// transcript is moved onto the file, with no on-device transcript needed. Meanwhile:
     /// - A generated transcript is used as it is: seeking maps its times onto the file by
     ///   fingerprinting.
     /// - A podcast's transcript can't be mapped, so this returns nil and there are no AI
@@ -599,6 +610,14 @@ class ChapterManager: @unchecked Sendable {
            !LocalTranscripts.isOutOfSync(serverTranscript: reference.transcript, audioDuration: audioDuration) {
             FileLog.shared.addMessage("ChapterManager [debug]: podcast's transcript matches the audio of \(episode.uuid), using it")
             return (reference.transcript, .llmPodcastTranscriptAligned, nil, nil)
+        }
+
+        // An on-device transcript, once there is one, is still preferred: it has the music.
+        if reference.kind == .generated,
+           LocalTranscripts.cachedTranscript(for: episode) == nil,
+           let shift = await Self.missingPreRollShift(for: episode, placement: placement, audioDuration: audioDuration) {
+            FileLog.shared.addMessage("ChapterManager [debug]: \(episode.uuid)'s file is the reference audio without its first \(Self.seconds(-shift)), moving the generated transcript onto it instead of transcribing on device")
+            return (Self.shifted(reference.transcript, by: shift), .llmShiftedTranscriptAligned, nil, nil)
         }
 
         let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: audioDuration, outOfSync: placement?.isMisplaced, completion: reloadWhenTranscribed(episode, duration: audioDuration))
@@ -637,6 +656,41 @@ class ChapterManager: @unchecked Sendable {
 
     private static func seconds(_ value: TimeInterval) -> String {
         String(format: "%.1fs", value)
+    }
+
+    /// How far to move the generated transcript's times to put it on the timeline of
+    /// `episode`'s file, when the file is the reference audio without a pre-roll ad: every
+    /// matched probe of the placement check is behind by the same amount, and the file is
+    /// shorter than the reference by that much too, so nothing differs after the first probe
+    /// or after the last. Negative. Nil otherwise.
+    ///
+    /// Only for a file without audio the reference has: one with an inserted ad the reference
+    /// lacks has audio the transcript doesn't cover, which an on-device transcript finds as an
+    /// ad. The probes can't tell where before the first one the difference is, so it's taken
+    /// to be a pre-roll, the usual place for one.
+    static func missingPreRollShift(for episode: BaseEpisode, placement: FingerprintTimingManager.PlacementCheck?, audioDuration: TimeInterval) async -> TimeInterval? {
+        guard let offset = placement?.constantOffset, offset < 0,
+              let referenceDuration = await FingerprintTimingManager.shared.referenceAudioDuration(for: episode),
+              abs(audioDuration - referenceDuration - offset) <= FingerprintConstants.placementOffsetToleranceSeconds else {
+            return nil
+        }
+        return offset
+    }
+
+    /// How far before the file's start a moved cue may begin and still be kept (at 0): about
+    /// the fingerprint's accuracy. A cue starting earlier is from the pre-roll the file doesn't
+    /// have.
+    private static let shiftedCueSlack: TimeInterval = 2
+
+    /// `transcript` with every cue moved by `offset`, dropping the ones that then start before
+    /// the file does. A generated transcript has no music markers to move.
+    static func shifted(_ transcript: TranscriptModel, by offset: TimeInterval) -> TranscriptModel {
+        let cues = transcript.cues.compactMap { cue -> TranscriptCue? in
+            let start = cue.startTime + offset
+            guard start >= -shiftedCueSlack else { return nil }
+            return TranscriptCue(startTime: max(0, start), endTime: max(0, cue.endTime + offset), characterRange: cue.characterRange)
+        }
+        return TranscriptModel(attributedText: transcript.attributedText, cues: cues, type: transcript.type, hasJavascript: transcript.hasJavascript)
     }
 
     /// An on-device transcript to make the chapters from, when the episode has no transcript
