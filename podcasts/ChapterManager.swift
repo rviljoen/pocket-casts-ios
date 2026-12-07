@@ -439,13 +439,22 @@ class ChapterManager: @unchecked Sendable {
     /// the ads built into the episode aren't chapters either: they're found in that transcript
     /// and added, leaving the show notes chapters where they are.
     ///
+    /// When the episode has no transcript at all, there's nothing to compare the file with, so
+    /// the chapters are placed on an on-device transcript of the file the same way, which
+    /// finds the ads whether or not any were inserted. The episode being played gets one
+    /// started when there isn't one yet.
+    ///
     /// Returns nil to keep the show notes timestamps as they are: when the file matches the
-    /// generated transcript, when there's no timed transcript to compare with, or while the
-    /// on-device transcript is being made (the chapters reload once it's ready).
+    /// generated transcript, when there's no timed transcript to compare with or place them
+    /// on, or while the on-device transcript is being made (the chapters reload once it's
+    /// ready).
     private func realignShowNotesChapters(_ chapters: [ChapterInfo], for episode: BaseEpisode, duration: TimeInterval) async -> LLMChapters? {
         guard let reference = await Self.loadAlignmentReference(for: episode, showInfoCoordinator: showInfoCoordinator) else {
-            FileLog.shared.addMessage("ChapterManager [debug]: no timed transcript to check \(episode.uuid)'s show notes timestamps for inserted ads")
-            return nil
+            guard let onDeviceTranscript = await onDeviceTranscriptWithoutServerOne(for: episode, duration: duration) else {
+                FileLog.shared.addMessage("ChapterManager [debug]: no timed transcript to check \(episode.uuid)'s show notes timestamps for inserted ads yet")
+                return nil
+            }
+            return await placeShowNotesChapters(chapters, onDeviceTranscript: onDeviceTranscript, insertedAdDuration: nil, for: episode, duration: duration)
         }
 
         guard let alignment = await transcriptForAlignment(reference, episode: episode, duration: duration) else {
@@ -467,19 +476,23 @@ class ChapterManager: @unchecked Sendable {
             return (withAds, .llmShowNotes)
         }
 
-        guard origin == .llmLocalTranscriptAligned,
-              chapters.count >= LLMChapterService.minimumTopicCount else {
-            return nil
-        }
+        guard origin == .llmLocalTranscriptAligned else { return nil }
+        return await placeShowNotesChapters(chapters, onDeviceTranscript: transcript, insertedAdDuration: alignment.insertedAdDuration, for: episode, duration: duration)
+    }
+
+    /// Places the show notes chapters on an on-device transcript of the file, by title with
+    /// their timestamps as hints, finding the ads as it goes.
+    private func placeShowNotesChapters(_ chapters: [ChapterInfo], onDeviceTranscript: TranscriptModel, insertedAdDuration: TimeInterval?, for episode: BaseEpisode, duration: TimeInterval) async -> LLMChapters? {
+        guard chapters.count >= LLMChapterService.minimumTopicCount else { return nil }
 
         FileLog.shared.addMessage("ChapterManager [debug]: placing \(chapters.count) show notes chapters on the on-device transcript of \(episode.uuid)")
         let aligned = await LLMChapterService.shared.alignTopics(
             episodeUUID: episode.uuid,
             topics: chapters.map(\.title),
             topicHints: chapters.map(\.startTime.seconds),
-            transcript: transcript,
+            transcript: onDeviceTranscript,
             transcriptSource: "on-device",
-            insertedAdDuration: alignment.insertedAdDuration,
+            insertedAdDuration: insertedAdDuration,
             episodeTitle: episode.title,
             duration: duration
         )
