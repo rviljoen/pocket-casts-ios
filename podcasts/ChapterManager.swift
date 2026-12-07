@@ -719,6 +719,15 @@ class ChapterManager: @unchecked Sendable {
         let keywords = Settings.chapterFilterKeywords()
         let previouslyDeselected = episode.deselectedChapters
 
+        // Deselected chapters are stored by position, and AI and server-generated chapters
+        // change between loads (another transcript, a new download with different ads, or a
+        // fallback from one to the other), so positions from an earlier set would hide the
+        // wrong chapters. Start again from the keyword filter, which drops chapters the
+        // listener deselected by hand.
+        if chaptersOrigin.isFromLLM || chaptersOrigin == .generated {
+            episode.deselectedChapters = nil
+        }
+
         for chapter in self.chapters where keywords.contains(where: { chapter.title.localizedCaseInsensitiveContains($0) }) {
             episode.deselect(chapterIndex: chapter.index)
         }
