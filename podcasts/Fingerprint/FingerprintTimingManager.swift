@@ -2016,6 +2016,23 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
             return total > tolerance ? total : nil
         }
 
+        /// Whether audio of the reference between `referenceStart` and `referenceEnd` is
+        /// missing from the file: the offset falls by more than the tolerance from the matched
+        /// probe before it to the one after, which is audio only the reference has. Before the
+        /// first probe the offset is taken as zero, since both start at the beginning. Probes
+        /// are minutes apart, so the missing audio can be anywhere between the two. Nil when no
+        /// matched probe comes after it.
+        func isMissingFromFile(referenceStart: Double, referenceEnd: Double) -> Bool? {
+            let matched = probes.compactMap { probe in
+                probe.offset.map { (referenceTime: probe.playbackTime - $0, offset: $0) }
+            }
+            let before = matched.last { $0.referenceTime <= referenceStart }?.offset ?? 0
+            guard let after = matched.first(where: { $0.referenceTime >= referenceEnd })?.offset else {
+                return nil
+            }
+            return before - after > FingerprintConstants.placementOffsetToleranceSeconds
+        }
+
         var summary: String {
             probes.map { probe in
                 let offset = probe.offset.map { String(format: "%+.1fs", $0) } ?? "no match"
@@ -2032,6 +2049,8 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
     func placementCheck(for episode: BaseEpisode) async -> PlacementCheck? {
         dispatchPrecondition(condition: .notOnQueue(queue))
         let episodeUuid = episode.uuid
+        // The caller's copy can predate a download that has since finished.
+        let episode = DataManager.shared.findBaseEpisode(uuid: episodeUuid) ?? episode
         guard let audioURL = LocalTranscripts.localAudioURL(for: episode) else {
             FileLog.shared.addMessage("FingerprintTimingManager: no placement check for \(episodeUuid), it isn't downloaded")
             return nil

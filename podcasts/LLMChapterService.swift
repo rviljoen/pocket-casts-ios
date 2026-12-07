@@ -476,7 +476,7 @@ actor LLMChapterService {
     ///
     /// The transcript is also searched with the ads-only request, whatever the alignment finds:
     /// a single request misses whole ad breaks.
-    func alignTopics(episodeUUID: String, topics: [String], topicHints: [TimeInterval]? = nil, topicsInOrder: Bool = true, transcript: TranscriptModel, transcriptSource: String, insertedAdDuration: TimeInterval? = nil, episodeTitle: String?, duration: TimeInterval) async -> [ChapterInfo] {
+    func alignTopics(episodeUUID: String, topics: [String], topicHints: [TimeInterval]? = nil, topicsInOrder: Bool = true, transcript: TranscriptModel, transcriptSource: String, insertedAdDuration: TimeInterval? = nil, placement: FingerprintTimingManager.PlacementCheck? = nil, episodeTitle: String?, duration: TimeInterval) async -> [ChapterInfo] {
         let topics = zip(topics.indices, topics).map { index, topic in
             guard let hint = topicHints?[safe: index] else { return topic }
             return "\(topic) (show notes time \(Self.timestamp(hint)))"
@@ -528,7 +528,7 @@ actor LLMChapterService {
 
         let ads = output.ads + (await separatelyFoundAds(episodeUUID: episodeUUID, transcriptText: transcriptText, transcriptSource: transcriptSource, insertedAdDuration: insertedAdDuration, episodeTitle: episodeTitle))
 
-        return place(output.chapters, ads: ads, topicCount: topics.count, inOrder: topicsInOrder, lines: lines, transcript: transcript, duration: duration, summary: "aligned", from: "\(topics.count) topics")
+        return place(output.chapters, ads: ads, topicCount: topics.count, inOrder: topicsInOrder, lines: lines, transcript: transcript, placement: placement, duration: duration, summary: "aligned", from: "\(topics.count) topics")
     }
 
     /// Chapters made from `transcript` alone, for an episode whose show notes don't list its
@@ -665,12 +665,15 @@ actor LLMChapterService {
 
     /// Places the model's chapters and ads on the transcript's text and turns them into
     /// chapters, logging how it went.
-    private func place(_ placed: [AlignmentOutput.Chapter], ads modelAds: [AlignmentOutput.Ad], topicCount: Int, inOrder: Bool, lines: [TranscriptLine], transcript: TranscriptModel, duration: TimeInterval, summary: String, from source: String) -> [ChapterInfo] {
+    private func place(_ placed: [AlignmentOutput.Chapter], ads modelAds: [AlignmentOutput.Ad], topicCount: Int, inOrder: Bool, lines: [TranscriptLine], transcript: TranscriptModel, placement: FingerprintTimingManager.PlacementCheck? = nil, duration: TimeInterval, summary: String, from source: String) -> [ChapterInfo] {
         let lineStarts = lines.filter { !$0.isMarker }.map(\.startTime)
         let quotes = QuoteLocator(transcript: transcript)
         let topicChapters = Self.placeTopics(placed, topicCount: topicCount, inOrder: inOrder, lineStarts: lineStarts, quotes: quotes)
         // Ads only make sense around topics that were placed; without them, fall back entirely.
-        let ads = topicChapters.isEmpty ? [] : Self.placeAds(modelAds, lineStarts: lineStarts, quotes: quotes)
+        var ads = topicChapters.isEmpty ? [] : Self.placeAds(modelAds, lineStarts: lineStarts, quotes: quotes)
+        if let placement {
+            ads = Self.removeAdsMissingFromFile(ads, placement: placement, duration: duration)
+        }
         if topicChapters.isEmpty, !modelAds.isEmpty {
             Self.debugLog("ignoring \(modelAds.count) ads because no topic chapters survived")
         }
@@ -1147,6 +1150,26 @@ actor LLMChapterService {
         }
         debugLog("ad placement (\(placed.count) ad chapters from \(ads.count) ads returned)", body: decisions.isEmpty ? "model returned no ads" : decisions.joined(separator: "\n"))
         return placed
+    }
+
+    /// Drops the ads that are only in the reference audio, for chapters placed on a transcript
+    /// of it (the generated one) when the listener's file has different inserted ads. Such an
+    /// ad isn't in the file, so its chapter would map onto the file as almost nothing, and the
+    /// chapters around it would be squeezed.
+    private static func removeAdsMissingFromFile(_ ads: [PlacedAd], placement: FingerprintTimingManager.PlacementCheck, duration: TimeInterval) -> [PlacedAd] {
+        var decisions: [String] = []
+        let kept = ads.filter { ad in
+            let end = ad.endTime ?? duration
+            let description = "\(ad.title) \(timestamp(ad.startTime))-\(timestamp(end))"
+            guard placement.isMissingFromFile(referenceStart: ad.startTime, referenceEnd: end) == true else {
+                decisions.append("ok   \(description)")
+                return true
+            }
+            decisions.append("DROP \(description): only in the server's audio")
+            return false
+        }
+        debugLog("ads checked against the file's placement (\(placement.summary))", body: decisions.isEmpty ? "no ads" : decisions.joined(separator: "\n"))
+        return kept
     }
 
     /// Adds ad chapters to the topic chapters. A topic the model started inside an ad moves
