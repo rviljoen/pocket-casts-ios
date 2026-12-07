@@ -712,10 +712,22 @@ class ChapterManager: @unchecked Sendable {
         return ["origin": chaptersOrigin.analyticsDescription]
     }
 
+    /// Whether `title` contains `keyword` as a word of its own, ignoring case: "Ad" matches
+    /// "AD: Cohesity" and "Ads", but not "Longread" or "Adobe". The word can take a common
+    /// ending, so "Sponsor" still matches "Sponsored by" and "Sponsorship". A keyword can span
+    /// words ("Brought to you") or end in punctuation ("AD:").
+    static func title(_ title: String, containsKeyword keyword: String) -> Bool {
+        let keyword = keyword.trimmingCharacters(in: .whitespaces)
+        guard !keyword.isEmpty else { return false }
+        let pattern = "(?<![\\p{L}\\p{N}])\(NSRegularExpression.escapedPattern(for: keyword))(?:s|es|ed|ing|ship|ships)?(?![\\p{L}\\p{N}])"
+        return title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     private func handleChaptersLoaded(_ chapters: [ChapterInfo], for episode: BaseEpisode) {
         self.chapters = chapters
 
-        // Auto-deselect chapters containing any of the configured filter keywords (case insensitive)
+        // Auto-deselect chapters containing any of the configured filter keywords as a whole
+        // word (case insensitive)
         let keywords = Settings.chapterFilterKeywords()
         let previouslyDeselected = episode.deselectedChapters
 
@@ -728,7 +740,7 @@ class ChapterManager: @unchecked Sendable {
             episode.deselectedChapters = nil
         }
 
-        for chapter in self.chapters where keywords.contains(where: { chapter.title.localizedCaseInsensitiveContains($0) }) {
+        for chapter in self.chapters where keywords.contains(where: { Self.title(chapter.title, containsKeyword: $0) }) {
             episode.deselect(chapterIndex: chapter.index)
         }
 
