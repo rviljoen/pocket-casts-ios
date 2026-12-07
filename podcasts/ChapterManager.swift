@@ -361,6 +361,7 @@ class ChapterManager: @unchecked Sendable {
         let transcript: TranscriptModel
         let origin: ChapterOrigin
         var insertedAdDuration: TimeInterval?
+        var placement: FingerprintTimingManager.PlacementCheck?
         if let reference = await Self.loadAlignmentReference(for: episode, includePodcasts: !Settings.disableAiChapters, includeGenerated: hasGeneratedChapters, showInfoCoordinator: showInfoCoordinator) {
             guard let alignment = await transcriptForAlignment(reference, episode: episode, duration: duration) else {
                 return nil
@@ -368,6 +369,9 @@ class ChapterManager: @unchecked Sendable {
             transcript = alignment.transcript
             origin = alignment.origin
             insertedAdDuration = alignment.insertedAdDuration
+            // On the generated transcript, it shows which of its ads are only in the server's
+            // audio, which the file doesn't have.
+            placement = origin == .llmTranscriptAligned ? alignment.placement : nil
         } else if let onDeviceTranscript = await onDeviceTranscriptWithoutServerOne(for: episode, duration: duration) {
             transcript = onDeviceTranscript
             origin = .llmLocalTranscriptAligned
@@ -382,6 +386,7 @@ class ChapterManager: @unchecked Sendable {
             transcript: transcript,
             transcriptSource: origin.transcriptDescription,
             insertedAdDuration: insertedAdDuration,
+            placement: placement,
             episodeTitle: episode.title,
             duration: duration
         )
@@ -575,8 +580,9 @@ class ChapterManager: @unchecked Sendable {
     ///   chapters until the on-device transcript is ready.
     /// `insertedAdDuration` is how much more inserted ad time the file has than the reference,
     /// when the transcript is an on-device one of a file longer than it: a lower bound on the
-    /// file's inserted ads, since the reference's audio can have some too.
-    private func transcriptForAlignment(_ reference: AlignmentReference, episode: BaseEpisode, duration: TimeInterval) async -> (transcript: TranscriptModel, origin: ChapterOrigin, insertedAdDuration: TimeInterval?)? {
+    /// file's inserted ads, since the reference's audio can have some too. `placement` is the
+    /// fingerprint placement check, for a generated transcript when it could be made.
+    private func transcriptForAlignment(_ reference: AlignmentReference, episode: BaseEpisode, duration: TimeInterval) async -> (transcript: TranscriptModel, origin: ChapterOrigin, insertedAdDuration: TimeInterval?, placement: FingerprintTimingManager.PlacementCheck?)? {
         let audioDuration = duration > 0 ? duration : episode.duration
         let referenceName = reference.kind == .podcast ? "podcast's transcript" : "generated transcript"
 
@@ -592,7 +598,7 @@ class ChapterManager: @unchecked Sendable {
         if reference.kind == .podcast,
            !LocalTranscripts.isOutOfSync(serverTranscript: reference.transcript, audioDuration: audioDuration) {
             FileLog.shared.addMessage("ChapterManager [debug]: podcast's transcript matches the audio of \(episode.uuid), using it")
-            return (reference.transcript, .llmPodcastTranscriptAligned, nil)
+            return (reference.transcript, .llmPodcastTranscriptAligned, nil, nil)
         }
 
         let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: audioDuration, outOfSync: placement?.isMisplaced, completion: reloadWhenTranscribed(episode, duration: audioDuration))
@@ -603,7 +609,7 @@ class ChapterManager: @unchecked Sendable {
             let insertedAdDuration = placement?.isMisplaced == true
                 ? placement?.insertedAdDuration
                 : LocalTranscripts.insertedAdDuration(serverTranscript: reference.transcript, audioDuration: audioDuration)
-            return (localTranscript, .llmLocalTranscriptAligned, insertedAdDuration)
+            return (localTranscript, .llmLocalTranscriptAligned, insertedAdDuration, placement)
         case .server, .transcribing:
             if case .transcribing = source {
                 FileLog.shared.addMessage("ChapterManager [debug]: \(referenceName) doesn't match the audio, transcribing \(episode.uuid) on device")
@@ -612,7 +618,7 @@ class ChapterManager: @unchecked Sendable {
                 FileLog.shared.addMessage("ChapterManager [debug]: no transcript on the timeline of \(episode.uuid)'s file to place topics on yet")
                 return nil
             }
-            return (reference.transcript, .llmTranscriptAligned, nil)
+            return (reference.transcript, .llmTranscriptAligned, nil, placement)
         }
     }
 
