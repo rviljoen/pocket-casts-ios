@@ -815,6 +815,19 @@ class ChapterManager: @unchecked Sendable {
         return title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// Identifies a set of chapters and filter keywords. Start times are rounded to the second
+    /// so tiny differences in timing don't count as new chapters.
+    private static func filterFingerprint(chapters: [ChapterInfo], keywords: [String]) -> String {
+        let chapterLines = chapters.map { chapter in
+            // A start time that was never set has no seconds, and Int(NaN) would crash.
+            let seconds = chapter.startTime.seconds
+            let start = seconds.isFinite ? String(Int(seconds.rounded())) : "-"
+            return "\(chapter.index)|\(start)|\(chapter.title)"
+        }
+        let keywordLines = keywords.map { $0.lowercased() }.sorted()
+        return (chapterLines + ["--"] + keywordLines).joined(separator: "\n").sha256
+    }
+
     private func handleChaptersLoaded(_ chapters: [ChapterInfo], for episode: BaseEpisode) {
         self.chapters = chapters
 
@@ -823,17 +836,25 @@ class ChapterManager: @unchecked Sendable {
         let keywords = Settings.chapterFilterKeywords()
         let previouslyDeselected = episode.deselectedChapters
 
-        // Deselected chapters are stored by position, and AI and server-generated chapters
-        // change between loads (another transcript, a new download with different ads, or a
-        // fallback from one to the other), so positions from an earlier set would hide the
-        // wrong chapters. Start again from the keyword filter, which drops chapters the
-        // listener deselected by hand.
-        if chaptersOrigin.isFromLLM || chaptersOrigin == .generated {
-            episode.deselectedChapters = nil
-        }
+        // The filter runs only when the chapters or keywords differ from the last time it ran
+        // for this episode. Otherwise a chapter the listener reselected by hand would be
+        // deselected again every time the episode loads.
+        let fingerprint = Self.filterFingerprint(chapters: self.chapters, keywords: keywords)
+        if Settings.chapterFilterFingerprint(episodeUuid: episode.uuid) != fingerprint {
+            // Deselected chapters are stored by position, and AI and server-generated chapters
+            // change between loads (another transcript, a new download with different ads, or a
+            // fallback from one to the other), so positions from an earlier set would hide the
+            // wrong chapters. Start again from the keyword filter, which drops chapters the
+            // listener deselected by hand.
+            if chaptersOrigin.isFromLLM || chaptersOrigin == .generated {
+                episode.deselectedChapters = nil
+            }
 
-        for chapter in self.chapters where keywords.contains(where: { Self.title(chapter.title, containsKeyword: $0) }) {
-            episode.deselect(chapterIndex: chapter.index)
+            for chapter in self.chapters where keywords.contains(where: { Self.title(chapter.title, containsKeyword: $0) }) {
+                episode.deselect(chapterIndex: chapter.index)
+            }
+
+            Settings.setChapterFilterFingerprint(fingerprint, episodeUuid: episode.uuid)
         }
 
         // Only save when the filter actually deselected something new, otherwise every
