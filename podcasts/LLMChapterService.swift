@@ -130,6 +130,10 @@ actor LLMChapterService {
 
     /// Ads shorter than this are treated as noise and dropped.
     private static let minimumAdDuration: TimeInterval = 10
+    /// The longest an ad the model says runs to the end of the episode can be: a post-roll
+    /// break. One starting earlier is a mistake, which would otherwise hide everything after
+    /// it, so it's dropped.
+    private static let maximumTrailingAdDuration: TimeInterval = 300
 
     /// A topic chapter shorter than this before the next chapter is folded into the one before
     /// it: it's a passing mention, or several show notes items covering one story.
@@ -138,7 +142,6 @@ actor LLMChapterService {
     /// When the next topic starts within this long after an ad, it's moved to the end of the
     /// ad instead of the interrupted topic getting a chapter that short where it resumes.
     private static let minimumResumedDuration: TimeInterval = 30
-
     /// Prefix for ad chapter titles. Keeping it fixed lets the chapter filter keywords
     /// setting deselect every ad chapter with one keyword.
     private static let adTitlePrefix = "AD:"
@@ -1080,6 +1083,14 @@ actor LLMChapterService {
                     decisions.append("DROP \(description): unparseable start")
                     return nil
                 }
+                // An entry with nothing to place it by is a placeholder for "no ads", which the
+                // model sometimes returns instead of an empty array.
+                let hasStartQuote = !(ad.startQuote?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let hasSponsor = !(ad.sponsor?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                guard hasStartQuote || hasSponsor else {
+                    decisions.append("DROP \(description): no start quote or sponsor")
+                    return nil
+                }
                 if let endTime = ad.endTime, snap(endTime) == nil {
                     decisions.append("note \(description): unparseable end, treating as running to the end")
                 }
@@ -1087,6 +1098,10 @@ actor LLMChapterService {
                 // An ad ending on the last line runs to the end: there's nothing to resume.
                 if let resume = snappedEnd, resume >= lastLineStart {
                     snappedEnd = nil
+                }
+                if snappedEnd == nil, lastLineStart - snappedStart > maximumTrailingAdDuration {
+                    decisions.append("DROP \(description): runs to the end from more than \(Int(maximumTrailingAdDuration))s before it")
+                    return nil
                 }
 
                 let (start, startMethod) = refine(snappedStart, quote: ad.startQuote, edge: .start, quotes: quotes)
