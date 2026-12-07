@@ -589,6 +589,24 @@ class Settings: NSObject {
         }
     }
 
+    private static let chapterFilterAppliedKey = "ChapterFilterApplied"
+    private static let chapterFilterAppliedLimit = 300
+
+    /// The fingerprint of the chapters and keywords the keyword filter last ran on for
+    /// `episodeUuid`, so a reload of the same chapters keeps the listener's own choices.
+    class func chapterFilterFingerprint(episodeUuid: String) -> String? {
+        let entries = UserDefaults.standard.array(forKey: chapterFilterAppliedKey) as? [[String]] ?? []
+        return entries.last { $0.first == episodeUuid }?.last
+    }
+
+    /// Keeps the most recently filtered episodes only, so the list doesn't grow forever.
+    class func setChapterFilterFingerprint(_ fingerprint: String, episodeUuid: String) {
+        var entries = UserDefaults.standard.array(forKey: chapterFilterAppliedKey) as? [[String]] ?? []
+        entries.removeAll { $0.first == episodeUuid }
+        entries.append([episodeUuid, fingerprint])
+        UserDefaults.standard.set(Array(entries.suffix(chapterFilterAppliedLimit)), forKey: chapterFilterAppliedKey)
+    }
+
     // MARK: Subscription Cancelled Acknowledgement
 
     private static let subscriptionCancelledAcknowledgedKey = "SJCancelledAcknowledged"
