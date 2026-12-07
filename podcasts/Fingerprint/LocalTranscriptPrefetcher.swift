@@ -4,10 +4,12 @@ import PocketCastsDataModel
 import PocketCastsUtils
 
 /// Gets episodes ready before they're played: as soon as one finishes downloading, checks
-/// whether its file has dynamically inserted ads (the podcast's own timed transcript, or else
-/// the generated one, is a different length from it), and if so queues an on-device
-/// transcript, then places the show notes chapters on it, so both are cached by the time the
-/// episode plays. When the podcast's transcript matches, the chapters are placed on that.
+/// whether its file has dynamically inserted ads (the podcast's own timed transcript is a
+/// different length from it, or the generated one's audio doesn't fingerprint-match it), and
+/// if so queues an on-device transcript, then places the show notes chapters on it, so both
+/// are cached by the time the episode plays. When the podcast's transcript matches, the
+/// chapters are placed on that; when the file is only missing the generated transcript's
+/// pre-roll, on that transcript moved onto the file.
 ///
 /// An episode with no transcript at all (neither the podcast's nor a generated one) isn't
 /// transcribed on download, since the server may still generate one. It's transcribed on
@@ -89,8 +91,22 @@ final class LocalTranscriptPrefetcher: NSObject {
         }
         let referenceName = reference.kind == .podcast ? "the podcast's transcript" : "its generated transcript"
 
+        // The generated transcript is made from the reference audio, so the fingerprint shows
+        // whether the file lines up with it, as when chapters load. A file that's only missing
+        // the reference's pre-roll gets the transcript moved onto it instead of a new one.
+        var placement: FingerprintTimingManager.PlacementCheck?
+        if reference.kind == .generated {
+            placement = await FingerprintTimingManager.shared.placementCheck(for: episode)
+            if LocalTranscripts.cachedTranscript(for: episode) == nil,
+               let shift = await ChapterManager.missingPreRollShift(for: episode, placement: placement, audioDuration: duration) {
+                log("\(episodeUUID) is its generated transcript's audio without the first \(Int(-shift))s, no on-device transcript needed")
+                await precomputeChapters(episodeUUID: episodeUUID, duration: duration)
+                return
+            }
+        }
+
         let needsMusic = LocalTranscripts.cachedTranscriptNeedsMusic(for: episode)
-        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: duration, urgent: false) { succeeded in
+        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: duration, urgent: false, outOfSync: placement?.isMisplaced) { succeeded in
             guard succeeded else { return }
             Task.detached(priority: .utility) {
                 await precomputeChapters(episodeUUID: episodeUUID, duration: duration)
