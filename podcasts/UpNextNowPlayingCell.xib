@@ -11,8 +11,8 @@
     <objects>
         <placeholder placeholderIdentifier="IBFilesOwner" id="-1" userLabel="File's Owner" customClass="UpNextNowPlayingCell" customModule="podcasts" customModuleProvider="target">
             <connections>
-                <outlet property="dateLeadingToArtworkConstraint" destination="iPt-2Y-afY" id="oiPt-2Y-a"/>
-                <outlet property="dateTopToBackgroundConstraint" destination="JoR-VQ-h4V" id="oJoR-VQ-h"/>
+                <outlet property="titleLeadingToArtworkConstraint" destination="iPt-2Y-afY" id="oiPt-2Y-a"/>
+                <outlet property="titleTopToBackgroundConstraint" destination="JoR-VQ-h4V" id="oJoR-VQ-h"/>
                 <outlet property="artworkCenterYConstraint" destination="O7c-cP-oFm" id="oO7c-cP-o"/>
                 <outlet property="animationLeadingToTitleConstraint" destination="ByM-Wf-AWh" id="oByM-Wf-A"/>
                 <outlet property="disclosureCenterYConstraint" destination="46v-jA-mFv" id="o46v-jA-m"/>
@@ -57,14 +57,8 @@
                                 </userDefinedRuntimeAttribute>
                             </userDefinedRuntimeAttributes>
                         </view>
-                        <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="MONDAY" textAlignment="natural" lineBreakMode="tailTruncation" numberOfLines="3" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="uFH-le-6i7" customClass="ThemeableLabel" customModule="podcasts" customModuleProvider="target">
-                            <rect key="frame" x="70" y="10" width="178" height="25"/>
-                            <fontDescription key="fontDescription" type="system" weight="semibold" pointSize="12"/>
-                            <nil key="textColor"/>
-                            <nil key="highlightedColor"/>
-                        </label>
                         <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="252" text="Episode Title" textAlignment="natural" lineBreakMode="tailTruncation" numberOfLines="3" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="mhM-ON-FAA" customClass="ThemeableLabel" customModule="podcasts" customModuleProvider="target">
-                            <rect key="frame" x="70" y="37" width="178" height="17"/>
+                            <rect key="frame" x="70" y="10" width="178" height="17"/>
                             <fontDescription key="fontDescription" type="system" weight="medium" pointSize="14"/>
                             <nil key="textColor"/>
                             <nil key="highlightedColor"/>
@@ -72,6 +66,12 @@
                         <stackView opaque="NO" contentMode="scaleToFill" verticalHuggingPriority="251" alignment="center" spacing="8" translatesAutoresizingMaskIntoConstraints="NO" id="1fL-ql-Hfg">
                             <rect key="frame" x="70" y="57" width="48" height="50"/>
                             <subviews>
+                                <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="252" verticalHuggingPriority="251" horizontalCompressionResistancePriority="751" text="Monday" textAlignment="natural" lineBreakMode="tailTruncation" numberOfLines="1" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="uFH-le-6i7" customClass="ThemeableLabel" customModule="podcasts" customModuleProvider="target">
+                                    <rect key="frame" x="0.0" y="17" width="48" height="16"/>
+                                    <fontDescription key="fontDescription" type="system" pointSize="13"/>
+                                    <nil key="textColor"/>
+                                    <nil key="highlightedColor"/>
+                                </label>
                                 <activityIndicatorView opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" style="white" translatesAutoresizingMaskIntoConstraints="NO" id="OzR-Qq-DsV" userLabel="Downloading Indicator">
                                     <rect key="frame" x="0.0" y="17" width="16" height="16"/>
                                     <constraints>
@@ -124,21 +124,20 @@
                         <constraint firstItem="t5J-xk-yXq" firstAttribute="centerY" secondItem="lof-Ey-IPR" secondAttribute="centerY" id="46v-jA-mFv"/>
                         <constraint firstItem="t5J-xk-yXq" firstAttribute="leading" secondItem="lV7-rK-gas" secondAttribute="trailing" constant="8" id="4e9-J8-nWj"/>
                         <constraint firstItem="lV7-rK-gas" firstAttribute="leading" secondItem="mhM-ON-FAA" secondAttribute="trailing" id="ByM-Wf-AWh"/>
-                        <constraint firstItem="mhM-ON-FAA" firstAttribute="top" secondItem="uFH-le-6i7" secondAttribute="bottom" constant="2" id="FDE-I4-Ijn"/>
-                        <constraint firstItem="mhM-ON-FAA" firstAttribute="trailing" secondItem="uFH-le-6i7" secondAttribute="trailing" id="FSB-nj-2a9"/>
                         <constraint firstItem="Drj-gb-CmX" firstAttribute="top" secondItem="lof-Ey-IPR" secondAttribute="top" id="IGm-mv-RZ3"/>
-                        <constraint firstItem="uFH-le-6i7" firstAttribute="top" secondItem="lof-Ey-IPR" secondAttribute="top" constant="10" id="JoR-VQ-h4V" userLabel="Date Label.top = top + 12"/>
+                        <constraint firstItem="mhM-ON-FAA" firstAttribute="top" relation="greaterThanOrEqual" secondItem="lof-Ey-IPR" secondAttribute="top" constant="10" id="JoR-VQ-h4V"/>
                         <constraint firstItem="oXa-LZ-pvj" firstAttribute="centerY" secondItem="lof-Ey-IPR" secondAttribute="centerY" id="O7c-cP-oFm"/>
                         <constraint firstItem="t5J-xk-yXq" firstAttribute="centerY" secondItem="lV7-rK-gas" secondAttribute="centerY" id="Pr0-ss-PCS"/>
                         <constraint firstItem="TpI-i7-PDk" firstAttribute="leading" secondItem="1fL-ql-Hfg" secondAttribute="trailing" id="TU0-OR-OXR"/>
                         <constraint firstAttribute="bottom" secondItem="Drj-gb-CmX" secondAttribute="bottom" id="ZAC-8g-I6v"/>
                         <constraint firstItem="mhM-ON-FAA" firstAttribute="bottom" secondItem="1fL-ql-Hfg" secondAttribute="top" constant="-3" id="ZXa-pa-dgH"/>
                         <constraint firstItem="Drj-gb-CmX" firstAttribute="leading" secondItem="lof-Ey-IPR" secondAttribute="leading" id="cCP-ta-Oif"/>
-                        <constraint firstItem="uFH-le-6i7" firstAttribute="leading" secondItem="mhM-ON-FAA" secondAttribute="leading" id="cey-wm-YyD"/>
                         <constraint firstItem="1fL-ql-Hfg" firstAttribute="leading" secondItem="mhM-ON-FAA" secondAttribute="leading" id="gen-LZ-yzj"/>
-                        <constraint firstItem="uFH-le-6i7" firstAttribute="leading" secondItem="oXa-LZ-pvj" secondAttribute="trailing" constant="10" id="iPt-2Y-afY"/>
+                        <constraint firstItem="mhM-ON-FAA" firstAttribute="leading" secondItem="oXa-LZ-pvj" secondAttribute="trailing" constant="10" id="iPt-2Y-afY"/>
                         <constraint firstAttribute="trailing" secondItem="t5J-xk-yXq" secondAttribute="trailing" constant="12" id="izN-PH-Mb2"/>
-                        <constraint firstItem="1fL-ql-Hfg" firstAttribute="bottom" secondItem="lof-Ey-IPR" secondAttribute="bottom" constant="-6" id="kUL-3d-eNZ"/>
+                        <constraint firstAttribute="bottom" relation="greaterThanOrEqual" secondItem="1fL-ql-Hfg" secondAttribute="bottom" constant="10" id="kUL-3d-eNZ"/>
+                        <constraint firstItem="oXa-LZ-pvj" firstAttribute="top" relation="greaterThanOrEqual" secondItem="lof-Ey-IPR" secondAttribute="top" constant="10" id="Art-tp-G10"/>
+                        <constraint firstAttribute="bottom" relation="greaterThanOrEqual" secondItem="oXa-LZ-pvj" secondAttribute="bottom" constant="10" id="Art-bt-G10"/>
                         <constraint firstItem="TpI-i7-PDk" firstAttribute="top" secondItem="mhM-ON-FAA" secondAttribute="bottom" constant="3" id="pVN-Cm-KLx"/>
                         <constraint firstItem="1fL-ql-Hfg" firstAttribute="centerY" secondItem="TpI-i7-PDk" secondAttribute="centerY" id="rvc-gd-x6c"/>
                         <constraint firstItem="TpI-i7-PDk" firstAttribute="trailing" secondItem="mhM-ON-FAA" secondAttribute="trailing" id="xkT-Mm-Xn6"/>

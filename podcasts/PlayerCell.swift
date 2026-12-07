@@ -8,7 +8,6 @@ class PlayerCell: ThemeableListCell {
             episodeTitle.themeOverride = themeOverride
             episodeInfo.themeOverride = themeOverride
             dayName.themeOverride = themeOverride
-            dividerView.themeOverride = themeOverride
             starIndicator?.image = PlayerCell.starIndicatorImage(for: themeOverride ?? Theme.shared.activeTheme)
             localTranscriptIndicator?.themeOverride = themeOverride
         }
@@ -51,7 +50,7 @@ class PlayerCell: ThemeableListCell {
     @IBOutlet var dayName: ThemeableLabel! {
         didSet {
             dayName.style = .primaryText02
-            dayName.font = UIFont.font(ofSize: 11, weight: .semibold, scalingWith: .caption2)
+            dayName.font = UIFont.font(ofSize: 13, scalingWith: .footnote)
         }
     }
 
@@ -67,13 +66,6 @@ class PlayerCell: ThemeableListCell {
             selectView.layer.cornerRadius = 12
         }
     }
-
-    private let dividerView: ThemeableView = {
-        let view = ThemeableView()
-        view.style = .primaryUi05
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
-    }()
 
     @IBOutlet var podcastImageToSelectViewConstraint: NSLayoutConstraint!
     @IBOutlet var selectViewLeadingConstraint: NSLayoutConstraint!
@@ -114,24 +106,11 @@ class PlayerCell: ThemeableListCell {
         accessories = [.reorder(displayed: .always)]
         layer.shadowOffset = .zero
         layer.shadowRadius = 5
-        setupDivider()
         updateSize()
     }
 
     /// Shows when the episode has an on-device transcript, after the downloaded icon.
     private var localTranscriptIndicator: LocalTranscriptIndicatorView?
-
-    private func setupDivider() {
-        addSubview(dividerView)
-        let heightConstraint = dividerView.heightAnchor.constraint(equalToConstant: 1)
-        applyHairlineWidth(to: heightConstraint)
-        NSLayoutConstraint.activate([
-            dividerView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            dividerView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            dividerView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightConstraint
-        ])
-    }
 
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
@@ -157,7 +136,7 @@ class PlayerCell: ThemeableListCell {
         localTranscriptIndicator?.themeOverride = themeOverride
         localTranscriptIndicator?.episode = episode
 
-        EpisodeDateHelper.setDate(episode: episode, on: dayName, tintColor: ThemeColor.primaryText01(for: themeOverride))
+        EpisodeDateHelper.setDate(episode: episode, on: dayName, tintColor: ThemeColor.primaryText01(for: themeOverride), uppercased: false)
         accessibilityLabel = labelForAccessibility(episode: episode)
     }
 
