@@ -197,6 +197,12 @@ class PlayerChapterCell: UITableViewCell {
         layoutIfNeeded()
 
         let lapsedTime = PlaybackManager.shared.currentTime - chapter.effectiveStartTime
+
+        // The playing chapter shows its time left, like the player's countdown, in place of its length.
+        let remaining = min(chapter.duration, max(0, chapter.duration - lapsedTime))
+        if remaining.isFinite {
+            chapterLength.text = "-\(TimeFormatter.shared.playTimeFormat(time: remaining))"
+        }
         // Clamp to [0, 1]: the playhead can sit before a generated chapter's
         // resolved start (detection uses the raw start), which would otherwise
         // give a negative width.
