@@ -623,7 +623,10 @@ class ChapterManager: @unchecked Sendable {
             return (Self.shifted(reference.transcript, by: shift, audioDuration: audioDuration), .llmShiftedTranscriptAligned, nil, nil)
         }
 
-        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: audioDuration, outOfSync: placement?.isMisplaced, completion: reloadWhenTranscribed(episode, duration: audioDuration))
+        let outOfSync = reference.kind == .generated
+            ? await Self.generatedTranscriptOutOfSync(for: episode, placement: placement, audioDuration: audioDuration)
+            : nil
+        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: audioDuration, outOfSync: outOfSync, completion: reloadWhenTranscribed(episode, duration: audioDuration))
 
         switch source {
         case .local(let localTranscript):
@@ -659,6 +662,24 @@ class ChapterManager: @unchecked Sendable {
 
     private static func seconds(_ value: TimeInterval) -> String {
         String(format: "%.1fs", value)
+    }
+
+    /// Whether the generated transcript is off from `episode`'s file: the placement check's
+    /// verdict when it has one, or else whether the file's length differs from the reference
+    /// audio's by more than the check's tolerance. Without inserted ads they're within about a
+    /// second, so that's far closer than the transcript's end, which can stop well short of an
+    /// untranscribed outro. Nil when neither is known: the transcript's end decides.
+    static func generatedTranscriptOutOfSync(for episode: BaseEpisode, placement: FingerprintTimingManager.PlacementCheck?, audioDuration: TimeInterval) async -> Bool? {
+        if let verdict = placement?.isMisplaced {
+            return verdict
+        }
+        guard audioDuration > 0,
+              let referenceDuration = await FingerprintTimingManager.shared.referenceAudioDuration(for: episode) else {
+            return nil
+        }
+        let outOfSync = abs(audioDuration - referenceDuration) > FingerprintConstants.placementOffsetToleranceSeconds
+        FileLog.shared.addMessage("ChapterManager [debug]: no placement verdict for \(episode.uuid), its file is \(seconds(audioDuration - referenceDuration)) from the reference audio's length, so the generated transcript \(outOfSync ? "doesn't match" : "matches")")
+        return outOfSync
     }
 
     /// How far to move the generated transcript's times to put it on the timeline of

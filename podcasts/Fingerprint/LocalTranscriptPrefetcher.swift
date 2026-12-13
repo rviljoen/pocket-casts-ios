@@ -106,8 +106,11 @@ final class LocalTranscriptPrefetcher: NSObject {
             }
         }
 
+        let outOfSync = reference.kind == .generated
+            ? await ChapterManager.generatedTranscriptOutOfSync(for: episode, placement: placement, audioDuration: duration)
+            : nil
         let needsMusic = LocalTranscripts.cachedTranscriptNeedsMusic(for: episode)
-        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: duration, urgent: false, outOfSync: placement?.isMisplaced) { succeeded in
+        let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: duration, urgent: false, outOfSync: outOfSync) { succeeded in
             guard succeeded else { return }
             Task.detached(priority: .utility) {
                 await precomputeChapters(episodeUUID: episodeUUID, duration: duration)

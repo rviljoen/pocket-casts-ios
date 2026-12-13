@@ -119,7 +119,7 @@ Chapters in the file win, then Podlove or Podcast Index chapters from the feed. 
 | P2 | Podcast's, timed | No, on-device transcript ready |
 | P3 | Podcast's, timed | No, on-device transcript being made |
 | P4 | Podcast's, timed | No, and can't transcribe (not downloaded, or before iOS 26) |
-| G1 | Generated | Yes (placement check; lengths when there's no verdict) |
+| G1 | Generated | Yes (placement check; with no verdict, the file within 6s of the reference audio's length) |
 | G2 | Generated | No, but the file only lacks the reference's pre-roll (and perhaps post-roll), and there's no on-device transcript yet |
 | G3 | Generated | No, on-device transcript ready |
 | G4 | Generated | No, on-device transcript being made |
@@ -219,7 +219,7 @@ If the topics still can't be placed (the show notes may describe a different cut
 
 **Generated transcript: the placement check.** Lengths can't be trusted here: in one episode the server's copy had a 58-second pre-roll the file didn't, and the file had 83 seconds of mid-rolls the server's copy didn't, so the lengths differed by only 12.6 seconds. Instead, `FingerprintTimingManager.placementCheck` fingerprints short probes spread across the downloaded file and matches each against the server's reference fingerprint (fetched if needed):
 - **Probes:** 30 seconds of audio each, about every 2 minutes, between 3 and 16 of them. Each records `offset = playback time − reference time`, or no match.
-- **Misplaced:** at least 2 probes are more than **6 seconds** off. Then the transcript doesn't match the file. With fewer than half the probes matched, there's no verdict, and lengths decide as for the podcast's transcript. The same happens when there's no downloaded file, no reference fingerprint, or the check takes over 30 seconds.
+- **Misplaced:** at least 2 probes are more than **6 seconds** off. Then the transcript doesn't match the file. With fewer than half the probes matched, there's no verdict. The same happens when there's no downloaded file, no reference fingerprint, or the check runs over 30 seconds (counting only time the app is running). Then the file's length is compared with the reference audio's (`ChapterManager.generatedTranscriptOutOfSync`): without inserted ads they're within about a second, so more than 6 seconds apart means they don't match. Only with no reference fingerprint either does the transcript's end decide, as for the podcast's transcript.
 - **Inserted ad time:** the sum of the rises in offset from one probe to the next. Falls (audio only the server's copy has) aren't subtracted, so they can't cancel ads in the file out. This goes to the model (2.3).
 - **Missing from the file:** a fall in offset across a stretch of the reference means that audio isn't in the file. Ads found there on the generated transcript are dropped (2.3).
 - **Constant offset:** when it's misplaced but every matched probe agrees on one offset (within 6 seconds), everything that differs is before the first probe.
@@ -249,7 +249,7 @@ These fix DAI: a transcript made from the listener's own file is on the playback
 
 - **Engine:** iOS 26 `SpeechAnalyzer` with `SpeechTranscriber`, which gives a time range per run. Segments end at a sentence or after 5 seconds. Unavailable before iOS 26 (`LocalTranscripts.isSupported`).
 - **When:** `LocalTranscripts.source(replacing:…)` is given a reference transcript and the file's length. It returns:
-  - `.server` when the transcript matches the file (by the placement check's verdict when there is one, passed as `outOfSync`, otherwise by lengths), or the file can't be transcribed;
+  - `.server` when the transcript matches the file (for a generated transcript by the placement check's verdict, or else the reference audio's length, passed as `outOfSync`; otherwise by the transcript's end), or the file can't be transcribed;
   - `.local(model)` when a cached on-device transcript exists;
   - `.transcribing` after queuing a transcription.
 - **No transcript at all:** when an episode has neither the podcast's transcript nor a generated one, there's no length to compare with, so it can't be checked for inserted ads. It's transcribed anyway, but only once it's wanted, with `LocalTranscripts.onDeviceSource`. It isn't transcribed on download, because the server often generates a transcript later. Three places start it, and all share the same queued job:
@@ -384,7 +384,7 @@ Everything logs to `FileLog`. Useful prefixes:
 - **API key:** LLM chapters need your own Anthropic API key, and each request is billed to it. Topic placement and transcript chapters send the whole condensed transcript, about 50k characters per hour of audio.
 - **iOS 26:** on-device transcripts need iOS 26 and a downloaded (or fully stream-cached) file. They only run while the app is running.
 - **Length check:** the 45-second check catches inserted ads, but not ads swapped for ones of about the same length, nor different ads in different places whose lengths cancel out. Generated transcripts use the placement check instead, when the file is downloaded. The podcast's own transcript has no fingerprint, so it still relies on lengths.
-- **Placement check:** probes are about 2 minutes apart, so it only knows an ad is between two of them. Ads only in the server's audio are dropped from the chapters, which only works for ads that come before the last matched probe. A file whose audio is mostly different from the reference gets no verdict, and lengths decide.
+- **Placement check:** probes are about 2 minutes apart, so it only knows an ad is between two of them. Ads only in the server's audio are dropped from the chapters, which only works for ads that come before the last matched probe. A file whose audio is mostly different from the reference gets no verdict, and its length is compared with the reference audio's.
 - **Moving the generated transcript:** this assumes everything the file lacks is a pre-roll at 0:00 and a post-roll at the end, since the probes can't tell where before the first probe, or after the last, the difference is. If the audio missing after the last probe is in fact mid-roll, the transcript after it is early by up to that much, for at most the last couple of minutes. It's only used for files that lack audio; a file with an extra ad is still transcribed on device. The moved transcript has no music markers. The transcript view doesn't use it: it compares lengths, and transcribes on device when they differ.
 - **Grey icon:** `hasGeneratedTranscript == false` can't tell "not generated yet" from "never will be".
 - **No transcript at all:** these are transcribed on device when played, whether or not the file has inserted ads, since there's nothing to compare with. Show notes timestamps are then always placed again on that transcript, which costs a request even when they were right. Offline, an episode can look as if it has no transcript, so it's transcribed.
