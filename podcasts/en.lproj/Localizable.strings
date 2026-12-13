@@ -905,7 +905,7 @@
 "episode_indicator_trailer" = "Trailer";
 
 /* Shorthand format used to show the Episode number of a podcast. '%1$@' is a placeholder for the episode number. */
-"episode_shorthand_format" = "EPISODE %1$@";
+"episode_shorthand_format" = "Episode %1$@";
 
 /* Shorthand format used to show the Episode number of a podcast. 'EP' is short for Episode. '%1$@' is a placeholder for the episode number. */
 "episode_shorthand_format_short" = "EP %1$@";
