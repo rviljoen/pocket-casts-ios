@@ -2017,6 +2017,13 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
             return offsets[offsets.count / 2]
         }
 
+        /// Where in the reference the last matched probe ends: past it, the probes can't
+        /// tell what the file has. Nil when no probe matched.
+        var lastMatchedReferenceEnd: Double? {
+            guard let last = probes.last(where: { $0.offset != nil }), let offset = last.offset else { return nil }
+            return last.playbackTime - offset + FingerprintConstants.placementProbeSeconds
+        }
+
         /// How much ad time the file has that the reference doesn't: every rise in
         /// the offset from one matched probe to the next is audio only the file
         /// has, and every fall is audio only the reference has, so only the rises

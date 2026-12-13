@@ -9,7 +9,7 @@ import PocketCastsUtils
 /// if so queues an on-device transcript, then places the show notes chapters on it, so both
 /// are cached by the time the episode plays. When the podcast's transcript matches, the
 /// chapters are placed on that; when the file is only missing the generated transcript's
-/// pre-roll, on that transcript moved onto the file.
+/// pre-roll (and perhaps post-roll), on that transcript moved onto the file.
 ///
 /// An episode with no transcript at all (neither the podcast's nor a generated one) isn't
 /// transcribed on download, since the server may still generate one. It's transcribed on
@@ -93,7 +93,8 @@ final class LocalTranscriptPrefetcher: NSObject {
 
         // The generated transcript is made from the reference audio, so the fingerprint shows
         // whether the file lines up with it, as when chapters load. A file that's only missing
-        // the reference's pre-roll gets the transcript moved onto it instead of a new one.
+        // the reference's pre-roll (and perhaps post-roll) gets the transcript moved onto it
+        // instead of a new one.
         var placement: FingerprintTimingManager.PlacementCheck?
         if reference.kind == .generated {
             placement = await FingerprintTimingManager.shared.placementCheck(for: episode)

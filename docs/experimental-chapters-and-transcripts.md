@@ -76,7 +76,7 @@ Notes:
                                            ▼                 ▼
                          which transcript? (2.4): podcast's (matches file)
                                                   generated (reference timeline)
-                                                  generated, moved (file lacks only its pre-roll)
+                                                  generated, moved (file lacks only its pre-roll and post-roll)
                                                   on-device (file doesn't match, or no transcript)
                                                          │
                                                          ▼
@@ -101,7 +101,7 @@ LLM chapter origins (`ChapterOrigin`):
 | `.llmShowNotes` | Timestamps written in the show notes | Playback |
 | `.llmTranscriptAligned` | Show notes topics placed on the generated transcript | **Reference** (seeks through fingerprinting) |
 | `.llmPodcastTranscriptAligned` | Show notes topics placed on the podcast's own transcript, which matches the file | Playback |
-| `.llmShiftedTranscriptAligned` | Show notes topics (or re-placed timestamps) placed on the generated transcript, moved onto a file that only lacks the reference audio's pre-roll | Playback |
+| `.llmShiftedTranscriptAligned` | Show notes topics (or re-placed timestamps) placed on the generated transcript, moved onto a file that only lacks the reference audio's pre-roll (and perhaps post-roll) | Playback |
 | `.llmLocalTranscriptAligned` | Show notes topics (or show notes timestamps, re-placed because of DAI or because there's no other transcript) placed on the on-device transcript | Playback |
 | `.llmTranscriptGenerated` | Chapters made from a transcript alone | Playback |
 
@@ -120,7 +120,7 @@ Chapters in the file win, then Podlove or Podcast Index chapters from the feed. 
 | P3 | Podcast's, timed | No, on-device transcript being made |
 | P4 | Podcast's, timed | No, and can't transcribe (not downloaded, or before iOS 26) |
 | G1 | Generated | Yes (placement check; lengths when there's no verdict) |
-| G2 | Generated | No, but the file only lacks the reference's pre-roll, and there's no on-device transcript yet |
+| G2 | Generated | No, but the file only lacks the reference's pre-roll (and perhaps post-roll), and there's no on-device transcript yet |
 | G3 | Generated | No, on-device transcript ready |
 | G4 | Generated | No, on-device transcript being made |
 | G5 | Generated | No, and can't transcribe |
@@ -225,9 +225,9 @@ If the topics still can't be placed (the show notes may describe a different cut
 - **Constant offset:** when it's misplaced but every matched probe agrees on one offset (within 6 seconds), everything that differs is before the first probe.
 - **Storage:** the result is kept in memory and saved next to the audio file (`.place.fp.json`) with the file's size and modification time, so a file is only checked once. It's deleted with the file. The check looks the episode up again first, so a download that finished after the episode was loaded counts.
 
-**Generated transcript moved onto the file.** When the constant offset is negative and the file is shorter than the reference audio by that same amount (within 6 seconds), the file is the reference audio without its pre-roll ad. The generated transcript is then moved by the offset (`ChapterManager.shifted`), dropping cues that would start more than 2 seconds before 0:00, and used as `.llmShiftedTranscriptAligned` instead of transcribing on device. This only happens while there's no cached on-device transcript, which is still preferred since it has the music. A file with an ad the reference lacks (a positive offset) is still transcribed on device, so that ad gets found.
+**Generated transcript moved onto the file.** When the constant offset is negative and the file is shorter than the reference audio by at least that much (within 6 seconds), the file is the reference audio without its pre-roll ad. Any more it lacks must fit in the reference audio after the last matched probe, and is taken to be a post-roll: Tech Brew Ride Home episodes lack a 31-second pre-roll and a 13 to 29-second post-roll. The generated transcript is then moved by the offset (`ChapterManager.shifted`), dropping cues that would start more than 2 seconds before 0:00 or after the file's end, and used as `.llmShiftedTranscriptAligned` instead of transcribing on device. This only happens while there's no cached on-device transcript, which is still preferred since it has the music. A file with an ad the reference lacks (a positive offset) is still transcribed on device, so that ad gets found.
 
-| Reference | Matches the file | Only lacks the pre-roll | Doesn't match, on-device transcript cached | Doesn't match, still transcribing |
+| Reference | Matches the file | Only lacks the pre-roll (and post-roll) | Doesn't match, on-device transcript cached | Doesn't match, still transcribing |
 |---|---|---|---|---|
 | Podcast's | Use it (`.llmPodcastTranscriptAligned`) | n/a | Use on-device (`.llmLocalTranscriptAligned`) | No AI chapters yet; reload when done |
 | Generated | Use it (`.llmTranscriptAligned`) | Move it (`.llmShiftedTranscriptAligned`) | Use on-device | Use generated meanwhile (fingerprint seeking); reload when done |
@@ -273,7 +273,7 @@ These fix DAI: a transcript made from the listener's own file is on the playback
 Started from `AppDelegate`, it observes `Constants.Notifications.episodeDownloaded`. For each download:
 1. It reads the file's real length with `AVURLAsset`.
 2. It loads the reference transcript (2.4). For a generated one, it runs the placement check, and saves the result for when the episode plays.
-   - **The file only lacks the generated transcript's pre-roll:** no on-device transcript is needed. It precomputes the chapters on the moved transcript.
+   - **The file only lacks the generated transcript's pre-roll (and perhaps post-roll):** no on-device transcript is needed. It precomputes the chapters on the moved transcript.
 3. Otherwise it runs `LocalTranscripts.source(…, urgent: false)`, with the placement check's verdict when there is one:
    - **Matches, podcast transcript:** precompute the chapters now.
    - **Doesn't match:** queue an on-device transcription, then precompute the chapters when it finishes.
@@ -385,7 +385,7 @@ Everything logs to `FileLog`. Useful prefixes:
 - **iOS 26:** on-device transcripts need iOS 26 and a downloaded (or fully stream-cached) file. They only run while the app is running.
 - **Length check:** the 45-second check catches inserted ads, but not ads swapped for ones of about the same length, nor different ads in different places whose lengths cancel out. Generated transcripts use the placement check instead, when the file is downloaded. The podcast's own transcript has no fingerprint, so it still relies on lengths.
 - **Placement check:** probes are about 2 minutes apart, so it only knows an ad is between two of them. Ads only in the server's audio are dropped from the chapters, which only works for ads that come before the last matched probe. A file whose audio is mostly different from the reference gets no verdict, and lengths decide.
-- **Moving the generated transcript:** this assumes everything the file lacks is a pre-roll at 0:00, since the probes can't tell where before the first probe the difference is. It's only used for files that lack audio; a file with an extra ad is still transcribed on device. The moved transcript has no music markers. The transcript view doesn't use it: it compares lengths, and transcribes on device when they differ.
+- **Moving the generated transcript:** this assumes everything the file lacks is a pre-roll at 0:00 and a post-roll at the end, since the probes can't tell where before the first probe, or after the last, the difference is. If the audio missing after the last probe is in fact mid-roll, the transcript after it is early by up to that much, for at most the last couple of minutes. It's only used for files that lack audio; a file with an extra ad is still transcribed on device. The moved transcript has no music markers. The transcript view doesn't use it: it compares lengths, and transcribes on device when they differ.
 - **Grey icon:** `hasGeneratedTranscript == false` can't tell "not generated yet" from "never will be".
 - **No transcript at all:** these are transcribed on device when played, whether or not the file has inserted ads, since there's nothing to compare with. Show notes timestamps are then always placed again on that transcript, which costs a request even when they were right. Offline, an episode can look as if it has no transcript, so it's transcribed.
 - **Podcast transcripts in the rows:** the episode row icon only knows about a podcast transcript once one has been downloaded.
