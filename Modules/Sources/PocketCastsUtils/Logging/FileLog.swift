@@ -134,7 +134,9 @@ final class LogBuffer: @unchecked Sendable {
     }
 
     #if os(watchOS)
-        private let maxFileSize = 65.kilobytes
+        // Big enough to hold about a day of the watch's syncs, so a sync issue can still be traced
+        // when the logs are exported later.
+        private let maxFileSize = 512.kilobytes
     #else
         private let maxFileSize = 1.megabytes
     #endif
