@@ -429,8 +429,24 @@ actor LLMChapterService {
     private var inFlight: [LLMChapterCache.Key: Task<LLMChapterCache.Entry?, Never>] = [:]
 
     /// When each recent request failed. Failures aren't cached on disk, so this stops
-    /// every chapter load from re-sending a request that just failed.
+    /// every chapter load from re-sending a request that just failed. A request that couldn't
+    /// be sent for want of a connection isn't remembered (see `isNoConnection`).
     private var recentFailures: [LLMChapterCache.Key: Date] = [:]
+
+    /// Whether `error` means the request couldn't reach the API at all: offline, or the
+    /// connection couldn't be made. A timeout or a dropped connection isn't one: the request
+    /// may have reached the API, which may still be working on it, and retrying a long
+    /// request on every load would cost more.
+    private static func isNoConnection(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
+             .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff:
+            return true
+        default:
+            return false
+        }
+    }
 
     // MARK: - Public API
 
@@ -729,7 +745,11 @@ actor LLMChapterService {
                     return entry
                 } catch {
                     FileLog.shared.addMessage("LLMChapterService: error (\(label)) - \(error.localizedDescription)")
-                    self.recentFailures[key] = Date()
+                    // Without a connection the request never reached the API, so the next load
+                    // can try again as soon as there's one.
+                    if !Self.isNoConnection(error) {
+                        self.recentFailures[key] = Date()
+                    }
                     return nil
                 }
             }
