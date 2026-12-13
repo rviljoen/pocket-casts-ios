@@ -196,6 +196,7 @@ extension SyncTask {
         // This is because marking something as played has the potential to archive it as well, but doing so on device will update the time it was done potentially causing sync issues
 
         if episodeItem.hasIsDeleted, episode.archived != episodeItem.isDeleted.value {
+            FileLog.shared.addMessage("SyncTask: incoming archived \(episodeItem.isDeleted.value) (modified \(Self.syncLogTime(episodeItem.isDeletedModified.value))) for \(episode.displayableTitle()), local \(episode.archived) (modified \(Self.syncLogTime(episode.archivedModified)))")
             if isPlayerPlaying(episode: episode) {
                 // if we're actively playing this episode, mark the archive status as unsynced because ours is considered more current
                 dataManager.saveEpisode(archived: false, episode: episode, updateSyncFlag: true)
@@ -210,6 +211,9 @@ extension SyncTask {
 
         // Ignore an unknown or zero status, so it never overwrites the one stored locally
         if episodeItem.hasPlayingStatus, let playingStatus = PlayingStatus(rawValue: episodeItem.playingStatus.value), episode.playingStatus != playingStatus.rawValue {
+            // The modified time says when and in what order the status was set, which shows whether a
+            // device sent an old status late.
+            FileLog.shared.addMessage("SyncTask: incoming status \(episodeItem.playingStatus.value) (modified \(Self.syncLogTime(episodeItem.playingStatusModified.value))) for \(episode.displayableTitle()), local \(episode.playingStatus) (modified \(Self.syncLogTime(episode.playingStatusModified)))")
             if isPlayerPlaying(episode: episode) {
                 // if we're actively playing this episode, mark the status as unsynced because ours is considered more current
                 dataManager.saveEpisode(playingStatus: .inProgress, episode: episode, updateSyncFlag: true)
@@ -555,5 +559,14 @@ extension ApiBookmarkPassageFields {
 
     var referenceTimeModifiedDate: Date? {
         hasReferenceTimeModified ? Date(timeIntervalSince1970: TimeInterval(referenceTimeModified.value) / 1000) : nil
+    }
+}
+
+extension SyncTask {
+    /// A sync modified time (milliseconds since 1970) as a local time for the logs, or "none" when it isn't set.
+    static func syncLogTime(_ millis: Int64) -> String {
+        guard millis > 0 else { return "none" }
+        let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000)
+        return date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current))
     }
 }

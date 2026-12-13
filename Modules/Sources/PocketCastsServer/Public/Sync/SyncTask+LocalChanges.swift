@@ -49,6 +49,7 @@ extension SyncTask {
             if episode.playingStatusModified > 0 {
                 episodeRecord.playingStatus.value = episode.playingStatus
                 episodeRecord.playingStatusModified.value = episode.playingStatusModified
+                FileLog.shared.addMessage("SyncTask: sending status \(episode.playingStatus) (modified \(SyncTask.syncLogTime(episode.playingStatusModified))) for \(episode.displayableTitle())")
             }
             if episode.keepEpisodeModified > 0 {
                 episodeRecord.starred.value = episode.keepEpisode
@@ -65,6 +66,7 @@ extension SyncTask {
             if episode.archivedModified > 0 {
                 episodeRecord.isDeleted.value = episode.archived
                 episodeRecord.isDeletedModified.value = episode.archivedModified
+                FileLog.shared.addMessage("SyncTask: sending archived \(episode.archived) (modified \(SyncTask.syncLogTime(episode.archivedModified))) for \(episode.displayableTitle())")
             }
             if let deselectedChapters = episode.deselectedChapters {
                 episodeRecord.deselectedChapters = deselectedChapters
