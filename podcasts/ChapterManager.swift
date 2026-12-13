@@ -19,7 +19,7 @@ enum ChapterOrigin {
     case llmLocalTranscriptAligned
     /// Topics listed in the show notes without timestamps, placed by the LLM on the generated
     /// transcript moved onto the listener's file: the file is the reference audio without a
-    /// pre-roll ad, so every time in it is off by the same amount.
+    /// pre-roll ad (and perhaps a post-roll), so every time in it is off by the same amount.
     case llmShiftedTranscriptAligned
     /// Topics listed in the show notes without timestamps, placed by the LLM on the
     /// podcast's own timed transcript, which matched the length of the listener's file.
@@ -479,7 +479,7 @@ class ChapterManager: @unchecked Sendable {
     /// listener's file has them (the reference transcript is a different length from it),
     /// every timestamp after an inserted ad is early, and the ads aren't chapters. Then the
     /// chapters are placed again on an on-device transcript of the file, or on the generated
-    /// transcript moved onto the file when it only lacks a pre-roll, by title with the
+    /// transcript moved onto the file when it only lacks a pre-roll and post-roll, by title with the
     /// timestamps as hints, which also finds the ads.
     ///
     /// When the file matches the podcast's own timed transcript, the timestamps are right, but
@@ -598,7 +598,8 @@ class ChapterManager: @unchecked Sendable {
     /// differ, the reference's times drift from the file. Then an on-device transcript of the
     /// file is used instead, once one exists, and until then a transcription starts in the
     /// background that reloads the chapters when it finishes. Except when the file is the
-    /// reference audio without a pre-roll ad (see `missingPreRollShift`): then the generated
+    /// reference audio without a pre-roll ad, and perhaps a post-roll (see
+    /// `missingPreRollShift`): then the generated
     /// transcript is moved onto the file, with no on-device transcript needed. Meanwhile:
     /// - A generated transcript is used as it is: seeking maps its times onto the file by
     ///   fingerprinting.
@@ -631,8 +632,10 @@ class ChapterManager: @unchecked Sendable {
         if reference.kind == .generated,
            LocalTranscripts.cachedTranscript(for: episode) == nil,
            let shift = await Self.missingPreRollShift(for: episode, placement: placement, audioDuration: audioDuration) {
-            FileLog.shared.addMessage("ChapterManager [debug]: \(episode.uuid)'s file is the reference audio without its first \(Self.seconds(-shift)), moving the generated transcript onto it instead of transcribing on device")
-            return (Self.shifted(reference.transcript, by: shift), .llmShiftedTranscriptAligned, nil, nil)
+            let referenceDuration = await FingerprintTimingManager.shared.referenceAudioDuration(for: episode) ?? 0
+            let missingAtEnd = max(0, referenceDuration + shift - audioDuration)
+            FileLog.shared.addMessage("ChapterManager [debug]: \(episode.uuid)'s file is the reference audio without its first \(Self.seconds(-shift)) and its last \(Self.seconds(missingAtEnd)), moving the generated transcript onto it instead of transcribing on device")
+            return (Self.shifted(reference.transcript, by: shift, audioDuration: audioDuration), .llmShiftedTranscriptAligned, nil, nil)
         }
 
         let source = LocalTranscripts.source(replacing: reference.transcript, for: episode, audioDuration: audioDuration, outOfSync: placement?.isMisplaced, completion: reloadWhenTranscribed(episode, duration: audioDuration))
@@ -674,36 +677,46 @@ class ChapterManager: @unchecked Sendable {
     }
 
     /// How far to move the generated transcript's times to put it on the timeline of
-    /// `episode`'s file, when the file is the reference audio without a pre-roll ad: every
-    /// matched probe of the placement check is behind by the same amount, and the file is
-    /// shorter than the reference by that much too, so nothing differs after the first probe
-    /// or after the last. Negative. Nil otherwise.
+    /// `episode`'s file, when the file is the reference audio without a pre-roll ad, and
+    /// perhaps without a post-roll too: every matched probe of the placement check is behind
+    /// by the same amount, so nothing differs between the first probe and the last. The file
+    /// is shorter than the reference by at least that much; any more is missing after the
+    /// last probe, as long as the reference has that much audio after it. Negative. Nil
+    /// otherwise.
     ///
     /// Only for a file without audio the reference has: one with an inserted ad the reference
     /// lacks has audio the transcript doesn't cover, which an on-device transcript finds as an
-    /// ad. The probes can't tell where before the first one the difference is, so it's taken
-    /// to be a pre-roll, the usual place for one.
+    /// ad. The probes can't tell where before the first one, or after the last, the difference
+    /// is, so it's taken to be a pre-roll and a post-roll, the usual places for them.
     static func missingPreRollShift(for episode: BaseEpisode, placement: FingerprintTimingManager.PlacementCheck?, audioDuration: TimeInterval) async -> TimeInterval? {
-        guard let offset = placement?.constantOffset, offset < 0,
-              let referenceDuration = await FingerprintTimingManager.shared.referenceAudioDuration(for: episode),
-              abs(audioDuration - referenceDuration - offset) <= FingerprintConstants.placementOffsetToleranceSeconds else {
+        let tolerance = FingerprintConstants.placementOffsetToleranceSeconds
+        guard let placement, let offset = placement.constantOffset, offset < 0,
+              let lastProbeEnd = placement.lastMatchedReferenceEnd,
+              let referenceDuration = await FingerprintTimingManager.shared.referenceAudioDuration(for: episode) else {
+            return nil
+        }
+        // What the file lacks at its end, beyond the pre-roll.
+        let missingAtEnd = referenceDuration + offset - audioDuration
+        guard missingAtEnd >= -tolerance, missingAtEnd <= referenceDuration - lastProbeEnd + tolerance else {
             return nil
         }
         return offset
     }
 
-    /// How far before the file's start a moved cue may begin and still be kept (at 0): about
-    /// the fingerprint's accuracy. A cue starting earlier is from the pre-roll the file doesn't
-    /// have.
+    /// How far before the file's start, or after its end, a moved cue may begin and still be
+    /// kept: about the fingerprint's accuracy. A cue beyond that is from the pre-roll or
+    /// post-roll the file doesn't have.
     private static let shiftedCueSlack: TimeInterval = 2
 
     /// `transcript` with every cue moved by `offset`, dropping the ones that then start before
-    /// the file does. A generated transcript has no music markers to move.
-    static func shifted(_ transcript: TranscriptModel, by offset: TimeInterval) -> TranscriptModel {
+    /// the file does or after it ends (`audioDuration`). A generated transcript has no music
+    /// markers to move.
+    static func shifted(_ transcript: TranscriptModel, by offset: TimeInterval, audioDuration: TimeInterval) -> TranscriptModel {
         let cues = transcript.cues.compactMap { cue -> TranscriptCue? in
             let start = cue.startTime + offset
-            guard start >= -shiftedCueSlack else { return nil }
-            return TranscriptCue(startTime: max(0, start), endTime: max(0, cue.endTime + offset), characterRange: cue.characterRange)
+            guard start >= -shiftedCueSlack, start <= audioDuration - shiftedCueSlack else { return nil }
+            let end = min(max(0, cue.endTime + offset), audioDuration)
+            return TranscriptCue(startTime: max(0, start), endTime: end, characterRange: cue.characterRange)
         }
         return TranscriptModel(attributedText: transcript.attributedText, cues: cues, type: transcript.type, hasJavascript: transcript.hasJavascript)
     }
