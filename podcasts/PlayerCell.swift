@@ -136,7 +136,7 @@ class PlayerCell: ThemeableListCell {
         localTranscriptIndicator?.themeOverride = themeOverride
         localTranscriptIndicator?.episode = episode
 
-        EpisodeDateHelper.setDate(episode: episode, on: dayName, tintColor: ThemeColor.primaryText01(for: themeOverride), uppercased: false)
+        EpisodeDateHelper.setDate(episode: episode, on: dayName, tintColor: ThemeColor.primaryText01(for: themeOverride))
         accessibilityLabel = labelForAccessibility(episode: episode)
     }
 

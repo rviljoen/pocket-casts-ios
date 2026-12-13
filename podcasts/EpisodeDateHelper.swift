@@ -15,10 +15,8 @@ struct EpisodeDateHelper {
     }
 
     #if !os(watchOS)
-        /// - Parameter uppercased: Whether to show the date and the bonus or trailer tag in capitals.
-        static func setDate(episode: BaseEpisode, on label: UILabel, tintColor: UIColor?, uppercased: Bool = true) {
-            let casing: (String) -> String = { uppercased ? $0.localizedUppercase : $0 }
-            let episodeDate = casing(DateFormatHelper.shared.tinyLocalizedFormat(episode.publishedDate))
+        static func setDate(episode: BaseEpisode, on label: UILabel, tintColor: UIColor?) {
+            let episodeDate = DateFormatHelper.shared.tinyLocalizedFormat(episode.publishedDate)
 
             guard let episode = episode as? Episode else {
                 label.text = episodeDate
@@ -27,9 +25,9 @@ struct EpisodeDateHelper {
             }
 
             if episode.isBonus() {
-                setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor, indicatorText: casing(L10n.episodeIndicatorBonus))
+                setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor, indicatorText: L10n.episodeIndicatorBonus)
             } else if episode.isTrailer() {
-                let indicator = casing(seasonTrailerText(episode.seasonNumber))
+                let indicator = seasonTrailerText(episode.seasonNumber)
                 setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor, indicatorText: indicator)
             } else {
                 setRowTitle(dateText: episodeDate, episode: episode, label: label, tintColor: tintColor)
@@ -37,15 +35,15 @@ struct EpisodeDateHelper {
         }
 
         static func formattedDate(for episode: BaseEpisode) -> String {
-            let episodeDate = DateFormatHelper.shared.tinyLocalizedFormat(episode.publishedDate).localizedUppercase
+            let episodeDate = DateFormatHelper.shared.tinyLocalizedFormat(episode.publishedDate)
 
             guard let episode = episode as? Episode else {
                 return episodeDate
             }
             if episode.isBonus() {
-                return rowTitle(dateText: episodeDate, episode: episode, indicatorText: L10n.episodeIndicatorBonus.localizedUppercase)
+                return rowTitle(dateText: episodeDate, episode: episode, indicatorText: L10n.episodeIndicatorBonus)
             } else if episode.isTrailer() {
-                let indicator = seasonTrailerText(episode.seasonNumber).localizedUppercase
+                let indicator = seasonTrailerText(episode.seasonNumber)
                 return rowTitle(dateText: episodeDate, episode: episode, indicatorText: indicator)
             } else {
                 return rowTitle(dateText: episodeDate, episode: episode)

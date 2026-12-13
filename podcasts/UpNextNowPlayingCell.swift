@@ -130,7 +130,7 @@ class UpNextNowPlayingCell: ThemeableListCell {
             podcastImage.setUserEpisode(uuid: episode.uuid, size: .list)
         }
 
-        EpisodeDateHelper.setDate(episode: episode, on: dateLabel, tintColor: ThemeColor.primaryText02(for: themeOverride), uppercased: false)
+        EpisodeDateHelper.setDate(episode: episode, on: dateLabel, tintColor: ThemeColor.primaryText02(for: themeOverride))
         localTranscriptIndicator?.themeOverride = themeOverride
         localTranscriptIndicator?.episode = self.episode ?? episode
 
