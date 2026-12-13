@@ -143,6 +143,8 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
     /// Placement checks already made, by `placementCacheKey`, since chapters can
     /// load several times for one file. Only touched on `queue`.
     private var placementChecks: [String: PlacementCheck] = [:]
+    /// Placement checks in progress, by the same key, so callers asking at once share one.
+    private var placementTasks: [String: Task<PlacementCheck?, Never>] = [:]
 
     /// Accumulator backing the continuous transcript mapping (playback↔reference
     /// plus drift-filter state). The one-shot chapter resolve uses its own local
@@ -2084,6 +2086,34 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
             return stored
         }
 
+        guard let cacheKey else {
+            return await runPlacementCheck(episodeUuid: episodeUuid, audioURL: audioURL, cacheKey: nil)
+        }
+        // The download prefetcher and the player's chapters can ask at the same time: they
+        // share one check rather than decoding the same probes twice.
+        let task: Task<PlacementCheck?, Never> = queue.sync {
+            if let running = placementTasks[cacheKey] {
+                return running
+            }
+            let task = Task { await self.runPlacementCheck(episodeUuid: episodeUuid, audioURL: audioURL, cacheKey: cacheKey) }
+            placementTasks[cacheKey] = task
+            return task
+        }
+        let check = await task.value
+        queue.sync {
+            if placementTasks[cacheKey] == task {
+                placementTasks[cacheKey] = nil
+            }
+        }
+        return check
+    }
+
+    /// Runs the placement check of `audioURL`, the file of the episode with `episodeUuid`, and
+    /// remembers its result under `cacheKey` and next to the file.
+    private func runPlacementCheck(episodeUuid: String, audioURL: URL, cacheKey: String?) async -> PlacementCheck? {
+        // The episode isn't Sendable, so a shared check looks it up again.
+        guard let episode = DataManager.shared.findBaseEpisode(uuid: episodeUuid) else { return nil }
+
         var reference = loadReference(for: episode)?.reference
         if reference == nil,
            let data = await FingerprintReferenceRetriever.shared.fetchReferenceData(
@@ -2101,7 +2131,10 @@ final class FingerprintTimingManager: NSObject, @unchecked Sendable {
 
         let flag = CancellationFlag()
         let timeoutTask = Task {
-            try? await Task.sleep(nanoseconds: UInt64(FingerprintConstants.placementTimeoutSeconds * 1_000_000_000))
+            // On a clock that stops while the app is suspended: a check started after a
+            // download in the background is often frozen partway through, and would otherwise
+            // give up the moment the app runs again instead of finishing its last few probes.
+            try? await Task.sleep(for: .seconds(FingerprintConstants.placementTimeoutSeconds), clock: .suspending)
             flag.cancel()
         }
         defer { timeoutTask.cancel() }
