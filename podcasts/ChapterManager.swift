@@ -740,8 +740,13 @@ class ChapterManager: @unchecked Sendable {
         return { [weak self] succeeded in
             guard succeeded else { return }
             DispatchQueue.main.async {
+                // The player's own copy when it's playing: the keyword filter sets the deselected
+                // chapters on the episode it's given, and the player saves its copy whole (when the
+                // episode finishes, say), which would put back the positions from the chapters
+                // before the reload.
+                let playing = PlaybackManager.shared.currentEpisode.flatMap { $0.uuid == episodeUuid ? $0 : nil }
                 guard let self, self.lastEpisodeUuid == episodeUuid,
-                      let episode = DataManager.shared.findBaseEpisode(uuid: episodeUuid) else { return }
+                      let episode = playing ?? DataManager.shared.findBaseEpisode(uuid: episodeUuid) else { return }
                 FileLog.shared.addMessage("ChapterManager [debug]: on-device transcript ready, reloading chapters for \(episodeUuid)")
                 self.parseChapters(episode: episode, duration: duration)
             }
