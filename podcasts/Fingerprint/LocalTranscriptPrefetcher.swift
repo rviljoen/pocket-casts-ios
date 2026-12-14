@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import PocketCastsDataModel
 import PocketCastsUtils
+import UIKit
 
 /// Gets episodes ready before they're played: as soon as one finishes downloading, checks
 /// whether its file has dynamically inserted ads (the podcast's own timed transcript is a
@@ -16,7 +17,9 @@ import PocketCastsUtils
 /// device when it starts playing, if there's still none by then.
 ///
 /// Work only happens while the app runs, which includes the background while audio plays.
-/// An episode whose transcription is cut short is picked up again when it plays.
+/// The checks after a download also get the background time the system gives, but an
+/// on-device transcription doesn't. An episode whose transcription is cut short is picked up
+/// again when it plays.
 final class LocalTranscriptPrefetcher: NSObject {
     static let shared = LocalTranscriptPrefetcher()
 
@@ -64,8 +67,38 @@ final class LocalTranscriptPrefetcher: NSObject {
 
     @objc private func episodeDownloaded(_ notification: Notification) {
         guard let episodeUUID = notification.object as? String else { return }
+        // A download often finishes in the background, where the app is suspended within
+        // seconds: ask for the time to finish the placement check, which otherwise stops
+        // partway with nothing saved, and has to run again when the episode plays.
+        let backgroundTask = BackgroundTask(name: "Prepare \(episodeUUID)")
         Task.detached(priority: .utility) {
             await Self.prepare(episodeUUID: episodeUUID)
+            backgroundTask.end()
+        }
+    }
+
+    /// Background time from the system, ended once, by whichever comes first: the work
+    /// finishing or the time running out.
+    private final class BackgroundTask: @unchecked Sendable {
+        private let lock = NSLock()
+        private var identifier = UIBackgroundTaskIdentifier.invalid
+
+        init(name: String) {
+            let identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+                LocalTranscriptPrefetcher.log("ran out of background time for \(name)")
+                self?.end()
+            }
+            lock.withLock { self.identifier = identifier }
+        }
+
+        func end() {
+            let identifier = lock.withLock {
+                let identifier = self.identifier
+                self.identifier = .invalid
+                return identifier
+            }
+            guard identifier != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(identifier)
         }
     }
 
