@@ -85,19 +85,28 @@ public actor ShowInfoDataRetriever {
 
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
+                let statusCode = response.extractStatusCode()
 
-                if response.extractStatusCode() == 200 {
+                if statusCode == 200 {
                     let responseToCache = CachedURLResponse(response: response, data: data)
                     cache.storeCachedResponse(responseToCache, for: request)
                     FileLog.shared.addMessage("Show Info: request succeeded for podcast \(podcastUuid).")
                 } else if let data = cache.cachedResponse(for: request)?.data {
                     await setDataRequestMapToNil(for: podcastUuid)
-                    FileLog.shared.addMessage("Show Info: request failed for podcast \(podcastUuid). Returning cached data")
+                    FileLog.shared.addMessage("Show Info: request failed for podcast \(podcastUuid) with status \(statusCode). Returning cached data")
                     return data
+                } else {
+                    // The body isn't show info, so there's nothing to return. The catch below
+                    // logs it and clears the request map.
+                    throw ShowInfoDataRetrieverError.unexpectedStatus(statusCode)
                 }
 
                 await setDataRequestMapToNil(for: podcastUuid)
                 return data
+            } catch ShowInfoDataRetrieverError.unexpectedStatus(let statusCode) {
+                FileLog.shared.addMessage("Show Info: request failed for podcast \(podcastUuid) with status \(statusCode), and nothing is cached")
+                await setDataRequestMapToNil(for: podcastUuid)
+                throw ShowInfoDataRetrieverError.unexpectedStatus(statusCode)
             } catch {
                 FileLog.shared.addMessage("Show Info: request failed for podcast \(podcastUuid): \(error.localizedDescription). Returning cached data")
                 await setDataRequestMapToNil(for: podcastUuid)
@@ -141,4 +150,9 @@ public actor ShowInfoDataRetriever {
 
 public enum TaskError: Error {
     case nilSelf
+}
+
+enum ShowInfoDataRetrieverError: Error {
+    /// The server answered with neither show info nor a not-modified for a cached copy.
+    case unexpectedStatus(Int)
 }
