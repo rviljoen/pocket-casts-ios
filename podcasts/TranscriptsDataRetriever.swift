@@ -7,6 +7,12 @@ actor TranscriptsDataRetriever {
 
     private var dataRequestMap: [URL: Task<Data, Error>] = [:]
 
+    /// When each cached transcript was last checked with the server, shared by every
+    /// retriever. Playing an episode loads its transcript several times within seconds
+    /// (chapters, the prefetch, the transcript view), each through a retriever of its own,
+    /// and one check covers them all.
+    private static let revalidations = RevalidationLog(interval: .seconds(60))
+
     /// Posted when a transcript starts or finishes loading, with its `urlKey`, and with
     /// `loadedKey` once it's done (whether it's now cached).
     static let loadStateChangedNotification = Notification.Name("TranscriptsDataRetrieverLoadStateChanged")
@@ -43,9 +49,11 @@ actor TranscriptsDataRetriever {
            !result.trim().isEmpty {
             FileLog.shared.addMessage("Transcripts Data Retriever: returning cached data for transcript")
             Self.postLoadState(url: url, loaded: true)
-            Task {
-                // trigger a background refresh to force cache update
-                try? await loadTranscriptFromServer(url, previousResponse: cachedResponse)
+            if Self.revalidations.shouldRevalidate(url) {
+                Task {
+                    // trigger a background refresh to force cache update
+                    try? await loadTranscriptFromServer(url, previousResponse: cachedResponse)
+                }
             }
             return result
         }
@@ -109,4 +117,25 @@ actor TranscriptsDataRetriever {
     private lazy var urlSession: URLSession = {
         return URLSession(configuration: .ephemeral)
     }()
+}
+
+private final class RevalidationLog: @unchecked Sendable {
+    private let interval: Duration
+    private let lock = NSLock()
+    private var lastChecked: [URL: ContinuousClock.Instant] = [:]
+
+    init(interval: Duration) {
+        self.interval = interval
+    }
+
+    /// Whether a cached transcript is due a check with the server, noting the check when it is.
+    func shouldRevalidate(_ url: URL) -> Bool {
+        let now = ContinuousClock.now
+        return lock.withLock {
+            lastChecked = lastChecked.filter { now - $0.value < interval }
+            guard lastChecked[url] == nil else { return false }
+            lastChecked[url] = now
+            return true
+        }
+    }
 }
