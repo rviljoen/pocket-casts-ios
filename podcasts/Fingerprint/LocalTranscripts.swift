@@ -226,8 +226,14 @@ enum LocalTranscripts {
 
     /// Deletes `episodeUUID`'s on-device transcript, for when its file is deleted. A transcript
     /// only matches the exact file it was made from, and a new download is a different file,
-    /// so it could never be used again.
+    /// so it could never be used again. For the same reason a transcription of the file that's
+    /// queued or running is dropped.
     static func removeTranscript(for episodeUUID: String) {
+        if #available(iOS 26.0, *) {
+            Task.detached(priority: .utility) {
+                await LocalTranscriber.shared.cancel(episodeUUID: episodeUUID)
+            }
+        }
         guard LocalTranscriptCache.remove(episodeUUID: episodeUUID) else { return }
         FileLog.shared.addMessage("LocalTranscripts [debug]: removed \(episodeUUID)'s transcript with its file")
         NotificationCenter.postOnMainThread(notification: stateChangedNotification, userInfo: [episodeUUIDKey: episodeUUID])
@@ -369,7 +375,22 @@ private actor LocalTranscriber {
 
     /// Transcriptions run one at a time: each is heavy, and running two would only slow both.
     private var running: Job?
+    private var runningTask: Task<Void, Never>?
     private var pending: [Job] = []
+
+    /// Drops the episode's transcription, for when its file is deleted: a queued one is
+    /// removed from the queue, and a running one is stopped without saving anything.
+    func cancel(episodeUUID: String) {
+        if let index = pending.firstIndex(where: { $0.episodeUUID == episodeUUID }) {
+            let job = pending.remove(at: index)
+            FileLog.shared.addMessage("LocalTranscripts [debug]: dropped \(episodeUUID) from the queue, its file was deleted")
+            LocalTranscriptProgress.shared.finish(episodeUUID: episodeUUID, succeeded: false)
+            job.finish(succeeded: false)
+        } else if running?.episodeUUID == episodeUUID {
+            FileLog.shared.addMessage("LocalTranscripts [debug]: stopping the transcription of \(episodeUUID), its file was deleted")
+            runningTask?.cancel()
+        }
+    }
 
     func transcribe(episodeUUID: String, podcastUUID: String, audioURL: URL, urgent: Bool) async -> Bool {
         let job: Job
@@ -413,7 +434,7 @@ private actor LocalTranscriber {
         if waited >= 1 {
             FileLog.shared.addMessage("LocalTranscripts [debug]: starting \(job.episodeUUID) after \(Int(waited))s in the queue, \(pending.count) still queued")
         }
-        Task {
+        runningTask = Task {
             let succeeded = await Self.transcribeAndCache(episodeUUID: job.episodeUUID, audioURL: job.audioURL)
             // The task inherits the actor's isolation, so this call is synchronous.
             self.finished(job, succeeded: succeeded)
@@ -424,6 +445,7 @@ private actor LocalTranscriber {
         LocalTranscriptProgress.shared.finish(episodeUUID: job.episodeUUID, succeeded: succeeded)
         job.finish(succeeded: succeeded)
         running = nil
+        runningTask = nil
         startNextIfIdle()
     }
 
@@ -456,6 +478,9 @@ private actor LocalTranscriber {
                 let audioEnd = segments.last?.end ?? 0
                 let state = await MainActor.run { Self.appStateDescription() }
                 FileLog.shared.addMessage("LocalTranscripts [debug]: transcribed \(Int(audioEnd))s of \(episodeUUID) into \(segments.count) segments in \(Int(Date().timeIntervalSince(started)))s (app now \(state))")
+            } catch is CancellationError {
+                FileLog.shared.addMessage("LocalTranscripts [debug]: stopped transcribing \(episodeUUID)")
+                return false
             } catch {
                 FileLog.shared.addMessage("LocalTranscripts [debug]: transcription of \(episodeUUID) failed - \(error.localizedDescription)")
                 return false
@@ -465,6 +490,10 @@ private actor LocalTranscriber {
 
         // Music is an extra hint, so a failure still caches the transcript, with no music, and
         // isn't retried.
+        guard !Task.isCancelled else {
+            FileLog.shared.addMessage("LocalTranscripts [debug]: stopped \(episodeUUID) before detecting its music")
+            return false
+        }
         let music: [LocalTranscriptCache.MusicRange]
         do {
             music = try await MusicDetector.detect(in: audioURL, episodeUUID: episodeUUID, onProgress: musicProgress)
@@ -473,6 +502,12 @@ private actor LocalTranscriber {
             music = []
         }
 
+        // A transcription stopped during music detection, because its file was deleted, has
+        // nothing to save it against.
+        guard !Task.isCancelled else {
+            FileLog.shared.addMessage("LocalTranscripts [debug]: stopped \(episodeUUID) during its music detection")
+            return false
+        }
         LocalTranscriptCache.save(LocalTranscriptCache.Entry(episodeUUID: episodeUUID, audioURL: audioURL, segments: segments, music: music))
         return true
     }
@@ -538,18 +573,30 @@ private actor LocalTranscriber {
 
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         do {
-            if let lastSample = try await analyzer.analyzeSequence(from: audioFile) {
-                try await analyzer.finalizeAndFinish(through: lastSample)
-            } else {
-                await analyzer.cancelAndFinishNow()
+            // Cancelling (when the file is deleted) stops the analysis, which ends the results.
+            try await withTaskCancellationHandler {
+                if let lastSample = try await analyzer.analyzeSequence(from: audioFile) {
+                    try Task.checkCancellation()
+                    try await analyzer.finalizeAndFinish(through: lastSample)
+                } else {
+                    await analyzer.cancelAndFinishNow()
+                }
+            } onCancel: {
+                Task { await analyzer.cancelAndFinishNow() }
             }
         } catch {
-            await analyzer.cancelAndFinishNow()
             collector.cancel()
+            // A cancelled task's analyzer was already stopped by the cancellation handler.
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            await analyzer.cancelAndFinishNow()
             throw error
         }
 
-        return try await collector.value.sorted { $0.start < $1.start }
+        let segments = try await collector.value.sorted { $0.start < $1.start }
+        try Task.checkCancellation()
+        return segments
     }
 
     /// Segments longer than this are split, so chapter and ad boundaries placed on the
@@ -649,8 +696,12 @@ private enum MusicDetector {
         let fileDuration = (try? AVAudioFile(forReading: audioURL)).map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0
         let observer = MusicObserver(fileDuration: fileDuration, onProgress: onProgress)
         try analyzer.add(request, withObserver: observer)
-        let completed = await withCheckedContinuation { continuation in
-            analyzer.analyze { continuation.resume(returning: $0) }
+        let completed = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                analyzer.analyze { continuation.resume(returning: $0) }
+            }
+        } onCancel: {
+            analyzer.cancelAnalysis()
         }
         if let error = observer.error {
             throw error
