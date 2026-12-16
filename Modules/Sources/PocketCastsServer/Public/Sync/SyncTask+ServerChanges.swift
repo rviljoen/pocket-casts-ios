@@ -227,6 +227,11 @@ extension SyncTask {
         }
 
         if episodeItem.hasPlayedUpTo, Int64(episode.playedUpTo) != episodeItem.playedUpTo.value {
+            // Unlike the status, the position is applied whatever its modified time, so log it to see
+            // where a stale one comes from. The local modified time is already cleared by markAllSynced,
+            // so compare with the "sending position" line of the same sync.
+            let incomingModified = episodeItem.hasPlayedUpToModified ? Self.syncLogTime(episodeItem.playedUpToModified.value) : "not sent"
+            FileLog.shared.addMessage("SyncTask: incoming position \(episodeItem.playedUpTo.value) (modified \(incomingModified)) for \(episode.displayableTitle()), local \(Int64(episode.playedUpTo)) of \(Int64(episode.duration))")
             let playedUpTo = Double(episodeItem.playedUpTo.value)
             dataManager.saveEpisode(playedUpTo: playedUpTo, episode: episode, updateSyncFlag: false)
 
