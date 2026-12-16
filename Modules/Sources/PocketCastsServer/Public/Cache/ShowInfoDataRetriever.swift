@@ -5,6 +5,11 @@ import PocketCastsUtils
 public actor ShowInfoDataRetriever {
     private var dataRequestMap: [String: Task<Data, Error>] = [:]
 
+    /// Show info loaded in the last `reuseInterval`, by podcast. Opening or playing an episode asks
+    /// for its show notes, artwork, chapters and transcripts separately, often after the request
+    /// before has finished, so without this each of them went to the server again.
+    private var recentData: [String: (data: Data, loadedAt: ContinuousClock.Instant)] = [:]
+    private let reuseInterval: Duration = .seconds(60)
 
     private let cache: URLCache
 
@@ -59,6 +64,13 @@ public actor ShowInfoDataRetriever {
     public func loadShowInfoData(
         for podcastUuid: String
     ) async throws -> Data {
+        if let recent = recentData[podcastUuid] {
+            if recent.loadedAt.duration(to: .now) < reuseInterval {
+                return recent.data
+            }
+            recentData[podcastUuid] = nil
+        }
+
         if let task = dataRequestMap[podcastUuid] {
             return try await task.value
         }
@@ -111,6 +123,7 @@ public actor ShowInfoDataRetriever {
                     throw ShowInfoDataRetrieverError.unexpectedStatus(statusCode)
                 }
 
+                await remember(result, for: podcastUuid)
                 await setDataRequestMapToNil(for: podcastUuid)
                 return result
             } catch ShowInfoDataRetrieverError.unexpectedStatus(let statusCode) {
@@ -126,6 +139,12 @@ public actor ShowInfoDataRetriever {
         dataRequestMap[podcastUuid] = task
 
         return try await task.value
+    }
+
+    private func remember(_ data: Data, for podcastUuid: String) {
+        let now = ContinuousClock.now
+        recentData = recentData.filter { $0.value.loadedAt.duration(to: now) < reuseInterval }
+        recentData[podcastUuid] = (data, now)
     }
 
     private func setDataRequestMapToNil(for podcastUuid: String) {
