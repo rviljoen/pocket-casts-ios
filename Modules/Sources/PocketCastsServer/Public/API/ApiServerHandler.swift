@@ -33,9 +33,11 @@ public class ApiServerHandler {
 
     /// Sends the episode's playing status and position right away. Unlike `saveUpTo`, this isn't
     /// throttled, so a status change isn't dropped when it follows another save closely.
-    public func savePlayingStatus(episode: BaseEpisode) {
+    /// - Parameter position: where playback is, when the episode's saved `playedUpTo` doesn't say yet
+    ///   (playback starting or seeking). Defaults to `playedUpTo`.
+    public func savePlayingStatus(episode: BaseEpisode, position: TimeInterval? = nil) {
         if let episode = episode as? Episode {
-            let saveOperation = PositionSyncTask(upTo: episode.playedUpTo, duration: episode.duration, episode: episode)
+            let saveOperation = PositionSyncTask(upTo: position ?? episode.playedUpTo, duration: episode.duration, episode: episode)
             apiQueue.addOperation(saveOperation)
         } else if let userEpisode = episode as? UserEpisode, userEpisode.uploaded() {
             uploadSingleFileUpdateRequest(episode: userEpisode, completion: { _ in })

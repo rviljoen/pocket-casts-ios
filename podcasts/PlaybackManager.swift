@@ -682,7 +682,7 @@ class PlaybackManager: ServerPlaybackDelegate {
 
         // if we're seeking an episode, and it's not in progress, it should be
         if !playingEpisode.inProgress() {
-            markInProgress(episode: playingEpisode)
+            markInProgress(episode: playingEpisode, position: time)
         }
 
         let currentTime = playingEpisode.playedUpTo
@@ -1284,9 +1284,9 @@ class PlaybackManager: ServerPlaybackDelegate {
                 return catchUpHelper.adjustStartTimeIfNeeded(for: episode)
             }
         } else {
-            markInProgress(episode: episode)
-
             let startTime = startFromTimeForCurrentEpisode
+            markInProgress(episode: episode, position: max(startTime, 0))
+
             if startTime > 0 {
                 let seekAheadTime = Double(startTime)
                 StatsManager.shared.addAutoSkipTime(seekAheadTime)
@@ -1788,7 +1788,10 @@ class PlaybackManager: ServerPlaybackDelegate {
 
     // MARK: - Playback Position
 
-    private func markInProgress(episode: BaseEpisode) {
+    /// - Parameter position: where playback starts or seeks to, sent with the status. The episode's
+    ///   saved `playedUpTo` isn't updated until the next progress save, so it can still be 0 or the
+    ///   end of a played episode here.
+    private func markInProgress(episode: BaseEpisode, position: TimeInterval) {
         let isUserLoggedIn = SyncManager.isUserLoggedIn()
         DataManager.shared.saveEpisode(playingStatus: .inProgress, episode: episode, updateSyncFlag: isUserLoggedIn)
 
@@ -1796,7 +1799,7 @@ class PlaybackManager: ServerPlaybackDelegate {
         // still have the episode as played, even when this device doesn't, and it can remove
         // played episodes from Up Next in the meantime, on every device.
         if isUserLoggedIn {
-            ApiServerHandler.shared.savePlayingStatus(episode: episode)
+            ApiServerHandler.shared.savePlayingStatus(episode: episode, position: position)
         }
     }
 
