@@ -58,6 +58,7 @@ extension SyncTask {
             if episode.playedUpToModified > 0 {
                 episodeRecord.playedUpTo.value = Int64(episode.playedUpTo)
                 episodeRecord.playedUpToModified.value = episode.playedUpToModified
+                FileLog.shared.addMessage("SyncTask: sending position \(Int64(episode.playedUpTo)) (modified \(SyncTask.syncLogTime(episode.playedUpToModified))) for \(episode.displayableTitle())")
             }
             if episode.durationModified > 0, episode.duration > 0 {
                 episodeRecord.duration.value = Int64(episode.duration)
