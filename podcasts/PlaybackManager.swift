@@ -256,6 +256,14 @@ class PlaybackManager: ServerPlaybackDelegate {
             episode.playedUpTo = 0
             DataManager.shared.saveEpisode(playedUpTo: 0, episode: episode, updateSyncFlag: false)
             queue.refreshList(checkForAutoDownload: false)
+        } else if episode.inProgress(), episode.duration > 0, episode.playedUpTo >= episode.duration - 1 {
+            // In progress but saved at its very end (seen after a sync brought back the position of an
+            // earlier finish). Starting there finishes it at once, marking it played and taking it out
+            // of Up Next, so start it over as if it were played.
+            FileLog.shared.addMessage("\(episode.displayableTitle()) is in progress but saved at its end (\(episode.playedUpTo) of \(episode.duration)), starting it from the beginning")
+            episode.playedUpTo = 0
+            DataManager.shared.saveEpisode(playedUpTo: 0, episode: episode, updateSyncFlag: SyncManager.isUserLoggedIn())
+            queue.refreshList(checkForAutoDownload: false)
         }
         DataManager.shared.updateEpisodePlaybackInteractionDate(episode: episode)
         DataManager.shared.saveEpisode(playbackError: nil, episode: episode)
