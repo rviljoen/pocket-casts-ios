@@ -378,9 +378,9 @@ final class PlaybackQueue {
         // Don't bring back a download the user removed or cancelled while the episode was in Up Next
         if episode.exemptFromAutoDownload() { return }
 
-        // HLS is streamed directly and never cached, so downloading it in parallel would just
-        // interrupt the stream once the download completes. Skip it. See DownloadManager.downloadParallelToStream.
-        if EpisodeManager.hasHLSStream(episode) { return }
+        // An episode with an HLS stream is skipped unless its enclosure is an audio file: that file is
+        // always worth having offline, even though finishing it switches a playing HLS stream to the file.
+        if EpisodeManager.hasHLSStream(episode), !Self.hasAudioEnclosure(episode) { return }
 
         if !Settings.downloadUpNextEpisodes || episode.queued() || episode.downloaded(pathFinder: DownloadManager.shared) { return }
 
@@ -389,6 +389,11 @@ final class PlaybackQueue {
         } else {
             DownloadManager.shared.queueForLaterDownload(episodeUuid: episode.uuid, fireNotification: true, autoDownloadStatus: .autoDownloaded)
         }
+    }
+
+    private static func hasAudioEnclosure(_ episode: BaseEpisode) -> Bool {
+        guard let fileType = episode.fileType?.lowercased(), let downloadUrl = episode.downloadUrl, !downloadUrl.isEmpty else { return false }
+        return fileType.hasPrefix("audio/")
     }
     #endif
 
