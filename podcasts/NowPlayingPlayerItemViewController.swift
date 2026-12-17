@@ -273,6 +273,33 @@ class NowPlayingPlayerItemViewController: PlayerItemViewController {
         return button
     }()
 
+    /// Shows or hides the video of an episode with an HLS stream, sitting where the artwork meets the
+    /// chapter (or episode) title. The same switch as the shelf's video toggle, kept in reach here.
+    lazy var videoTogglePill: UIButton = {
+        var configuration = UIButton.Configuration.filled()
+        configuration.cornerStyle = .capsule
+        configuration.baseBackgroundColor = UIColor.black.withAlphaComponent(0.5)
+        configuration.baseForegroundColor = .white
+        configuration.imagePadding = 6
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = .font(ofSize: 13, weight: .semibold, scalingWith: .footnote)
+            return attributes
+        }
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+
+        let button = UIButton(configuration: configuration)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.isPointerInteractionEnabled = true
+        button.isHidden = true
+        button.addTarget(self, action: #selector(videoTogglePillTapped), for: .touchUpInside)
+        return button
+    }()
+
+    /// Keeps the chapter title below the video toggle pill while the pill shows.
+    private var chapterRowClearsPill: NSLayoutConstraint?
+
     /// The buttons on the shelf by action, which shelf popovers point at.
     var shelfButtons: [PlayerAction: UIView] = [:]
     /// The action of the open shelf popover (nil for the More menu) and the button it points at, so a reload of the shelf can point it at the new button.
@@ -307,6 +334,7 @@ class NowPlayingPlayerItemViewController: PlayerItemViewController {
         }
 
         setUpArtworkImageView()
+        setUpVideoTogglePill()
         letTitleInfoGrow()
         limitShelfWidth()
         if usesLargeScreenStyle {
@@ -462,6 +490,46 @@ class NowPlayingPlayerItemViewController: PlayerItemViewController {
         skipFwdBtn.changeSize(to: skipSize)
 
         view.layoutIfNeeded()
+    }
+
+    /// Places the pill at the top of the title info, just below the artwork at its full (playing) size,
+    /// so the artwork never covers it. While it shows, the chapter row moves down to clear it, into the
+    /// room the title info leaves above the scrubber.
+    private func setUpVideoTogglePill() {
+        guard let titleInfoView = chapterInfoView.superview else { return }
+
+        view.addSubview(videoTogglePill)
+        NSLayoutConstraint.activate([
+            videoTogglePill.centerXAnchor.constraint(equalTo: titleInfoView.centerXAnchor),
+            videoTogglePill.topAnchor.constraint(equalTo: titleInfoView.topAnchor, constant: 4)
+        ])
+
+        // The XIB pins the chapter row's top at a fixed offset. Make that offset a preference the pill can
+        // push past: a required constraint can't become optional while active, so deactivate it first.
+        if let rowTop = chapterInfoView.constraints.first(where: { $0.firstItem === chapterSkipFwdBtn && $0.firstAttribute == .top && $0.secondItem === chapterInfoView }) {
+            rowTop.isActive = false
+            rowTop.priority = .required - 1
+            rowTop.isActive = true
+        }
+        chapterRowClearsPill = chapterName.topAnchor.constraint(greaterThanOrEqualTo: videoTogglePill.bottomAnchor, constant: 6)
+    }
+
+    func updateVideoTogglePill() {
+        let canToggle = PlaybackManager.shared.canToggleVideoRendering
+        videoTogglePill.isHidden = !canToggle
+        chapterRowClearsPill?.isActive = canToggle
+        guard canToggle else { return }
+
+        let showingVideo = PlaybackManager.shared.shouldRenderVideo
+        videoTogglePill.configuration?.title = showingVideo ? L10n.playerActionHideVideo : L10n.playerActionShowVideo
+        videoTogglePill.configuration?.image = UIImage(named: showingVideo ? "video_off" : "video_on")?
+            .resized(to: CGSize(width: 16, height: 16))?
+            .withRenderingMode(.alwaysTemplate)
+    }
+
+    @objc private func videoTogglePillTapped() {
+        HapticsHelper.triggerPlayPauseHaptic()
+        PlaybackManager.shared.toggleVideoRendering()
     }
 
     /// Lets the episode title and podcast name in the large screen player take the room they need

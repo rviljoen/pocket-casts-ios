@@ -83,6 +83,7 @@ extension NowPlayingPlayerItemViewController {
         updateImageScale(isPlaying: isPlaying)
         updateUpTo(upTo: PlaybackManager.shared.currentTime, duration: PlaybackManager.shared.duration, moveSlider: true)
         reloadShelfActions()
+        updateVideoTogglePill()
         updateChaptersControls()
         updateChapterInfo()
         updateChapterProgress()
