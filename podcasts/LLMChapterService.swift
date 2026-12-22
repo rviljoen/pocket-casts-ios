@@ -134,6 +134,11 @@ actor LLMChapterService {
     /// break. One starting earlier is a mistake, which would otherwise hide everything after
     /// it, so it's dropped.
     private static let maximumTrailingAdDuration: TimeInterval = 300
+    /// The longest an ad can be when one of its edges wasn't found by its quote. The model
+    /// sometimes gets a digit of a timestamp wrong (0:02:07 for 0:22:07), which would make
+    /// an ad that hides everything between the wrong time and the right one. Such an edge is
+    /// looked for this far from the other one instead, and the ad is dropped if it isn't there.
+    private static let maximumUnconfirmedAdDuration: TimeInterval = 300
 
     /// A topic chapter shorter than this before the next chapter is folded into the one before
     /// it: it's a passing mention, or several show notes items covering one story.
@@ -1132,13 +1137,30 @@ actor LLMChapterService {
                     return nil
                 }
 
-                let (start, startMethod) = refine(snappedStart, quote: ad.startQuote, edge: .start, quotes: quotes)
+                var (start, startMethod) = refine(snappedStart, quote: ad.startQuote, edge: .start, quotes: quotes)
                 var end: TimeInterval?
                 var endMethod = "end"
                 if let snappedEnd {
                     let refined = refine(snappedEnd, quote: ad.endQuote, edge: .end, quotes: quotes)
                     end = refined.0
                     endMethod = refined.1
+                }
+
+                if let resume = end, resume - start > maximumUnconfirmedAdDuration, startMethod != quoteMethod || endMethod != quoteMethod {
+                    if startMethod != quoteMethod, endMethod == quoteMethod,
+                       let quote = ad.startQuote, !quote.isEmpty,
+                       let found = quotes.time(of: quote, edge: .start, near: resume, within: (resume - maximumUnconfirmedAdDuration)...resume), found < resume {
+                        start = found
+                        startMethod = "quote near the end"
+                    } else if endMethod != quoteMethod, startMethod == quoteMethod,
+                              let quote = ad.endQuote, !quote.isEmpty,
+                              let found = quotes.time(of: quote, edge: .end, near: start, within: start...(start + maximumUnconfirmedAdDuration)), found > start {
+                        end = found
+                        endMethod = "quote near the start"
+                    } else {
+                        decisions.append("DROP \(description): \(timestamp(start))-\(timestamp(resume)) is longer than \(Int(maximumUnconfirmedAdDuration))s without both quotes found (start \(startMethod), end \(endMethod))")
+                        return nil
+                    }
                 }
 
                 let sponsor = ad.sponsor?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1275,8 +1297,11 @@ actor LLMChapterService {
         guard let time = quotes.time(of: quote, edge: edge, near: snapped, within: window) else {
             return (snapped, "line, quote not found: \"\(quote)\"")
         }
-        return (time, "quote")
+        return (time, quoteMethod)
     }
+
+    /// How `refine` describes an edge it found by its quote.
+    private static let quoteMethod = "quote"
 
     // MARK: - Debug logging
 
