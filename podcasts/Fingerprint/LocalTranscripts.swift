@@ -478,6 +478,10 @@ private actor LocalTranscriber {
                 let audioEnd = segments.last?.end ?? 0
                 let state = await MainActor.run { Self.appStateDescription() }
                 FileLog.shared.addMessage("LocalTranscripts [debug]: transcribed \(Int(audioEnd))s of \(episodeUUID) into \(segments.count) segments in \(Int(Date().timeIntervalSince(started)))s (app now \(state))")
+                // Saved before music detection, so a transcription that took a long time
+                // isn't lost if the app is stopped while detecting music: the next run only
+                // detects the music.
+                LocalTranscriptCache.save(LocalTranscriptCache.Entry(episodeUUID: episodeUUID, audioURL: audioURL, segments: segments, music: nil))
             } catch is CancellationError {
                 FileLog.shared.addMessage("LocalTranscripts [debug]: stopped transcribing \(episodeUUID)")
                 return false
@@ -1065,12 +1069,13 @@ private enum LocalTranscriptCache {
             music == nil || musicVersion != LocalTranscriptCache.musicVersion
         }
 
-        init(episodeUUID: String, audioURL: URL, segments: [Segment], music: [MusicRange]) {
+        /// Pass nil `music` to save a transcript whose music hasn't been detected yet.
+        init(episodeUUID: String, audioURL: URL, segments: [Segment], music: [MusicRange]?) {
             self.episodeUUID = episodeUUID
             audioFileIdentity = LocalTranscriptCache.identity(of: audioURL) ?? ""
             self.segments = segments
             self.music = music
-            musicVersion = LocalTranscriptCache.musicVersion
+            musicVersion = music == nil ? nil : LocalTranscriptCache.musicVersion
         }
     }
 
